@@ -140,6 +140,28 @@ function finishTeamRound(room){
 }
 function endGame(room){
  if(!room.game?.active)return;
+ const round=room.game.round,key=roundKey(round);
+ if(room.game.kind!=="letters"){
+   for(const p of approvedPlayers(room)){
+     if(round===4&&!p.qualified)continue;
+     p.submittedRounds=p.submittedRounds||new Set();
+     if(p.submittedRounds.has(key))continue;
+     const text=p.typingDrafts?.[key]||"";
+     const stats=computeStats(text,room.game.text,gameElapsed(room));
+     p.submittedRounds.add(key);
+     if(round===1){
+       p.roundSubmissions["1"]={score:stats.score,stats};
+       p.stats["1"]={...stats,submitted:true};
+     }else{
+       submitIndividual(room,p,round,stats.score,stats);
+       if(round===4){
+         p.finalProgress=Math.min(100,Math.floor(text.length/room.game.text.length*100));
+         if(text.length>=room.game.text.length&&!room.finishers.includes(p.id)){room.finishers.push(p.id);p.finishOrder=room.finishers.length;p.finalProgress=100;}
+         io.to(room.code).emit("final:progress",{playerId:p.id,progress:p.finalProgress,finishOrder:p.finishOrder,gameName:p.gameName,stats});
+       }
+     }
+   }
+ }
  room.game.active=false;
  if(room.letterTimer){clearTimeout(room.letterTimer);room.letterTimer=null;}
  if(room.round===1)finishTeamRound(room);
@@ -165,6 +187,8 @@ function startGame(room,round){
    p.roundSubmissions=p.roundSubmissions||{};
    p.submittedRounds=p.submittedRounds||new Set();
    p.submittedRounds.delete(roundKey(round));
+   p.typingDrafts=p.typingDrafts||{};
+   p.typingDrafts[roundKey(round)]="";
    if(round===4 && !p.qualified)continue;
    p.finalProgress=round===4?0:p.finalProgress;
    p.finishOrder=null;
@@ -253,6 +277,8 @@ io.on("connection",socket=>{
    p.submittedRounds=p.submittedRounds||new Set();
    if(p.submittedRounds.has(roundKey(r)))return;
    p.submittedRounds.add(roundKey(r));
+   p.typingDrafts=p.typingDrafts||{};
+   p.typingDrafts[roundKey(r)]=String(text??"").slice(0,room.game.text.length);
    const stats=computeStats(text,room.game.text,gameElapsed(room));
    const score=stats.score;
    if(r===1){p.roundSubmissions["1"]={score,stats};p.stats["1"]={...stats,submitted:true};
@@ -266,6 +292,14 @@ io.on("connection",socket=>{
      }
    }
    emitRoom(room);
+ });
+ socket.on("player:typing-progress",({code,round,text}={})=>{
+   const room=getRoom(code),p=room?.players.get(socket.id),game=room?.game;
+   if(!room||!p||!p.approved||!game?.active||!["team","code","final"].includes(game.kind)||Number(round)!==game.round)return;
+   if(game.round===4&&!p.qualified)return;
+   if(Date.now()<game.startsAt)return;
+   p.typingDrafts=p.typingDrafts||{};
+   p.typingDrafts[roundKey(game.round)]=String(text??"").slice(0,game.text.length);
  });
  socket.on("player:final-progress",({code,text}={})=>{
    const room=getRoom(code),p=room?.players.get(socket.id);if(!room||!p||!p.approved||room.round!==4||!room.game?.active||!p.qualified)return;
