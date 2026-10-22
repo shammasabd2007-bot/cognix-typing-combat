@@ -41,7 +41,7 @@ Open `http://localhost:5173`. Host: `/host`; players: `/play`.
 Run both processes on the host laptop. Find its LAN IPv4 address (Windows: `ipconfig`), then let players open `http://HOST-LAN-IP:5173/play`. The frontend's socket URL uses the page host and the Vite proxy forwards Socket.IO to port 7001. Make sure Windows Firewall allows Node.js on the private network. All devices must be on the same Wi-Fi. Test from several actual phones/laptops before the event.
 
 ## Cloud deployment (Vercel + Render)
-The root `vercel.json` builds the React/Vite frontend and rewrites `/host` and `/play` to the SPA. The root `render.yaml` creates one Render web service for Express/Socket.IO. Keep the backend at one instance: competition rooms and scores are stored in memory and are not shared between instances.
+The root `vercel.json` builds the React/Vite frontend and rewrites `/host` and `/play` to the SPA. The `client/vercel.json` supports importing the frontend alone with `client` as the Vercel root directory. The root `render.yaml` creates one Render web service for Express/Socket.IO. Keep the backend at one instance: competition rooms and scores are stored in memory and are not shared between instances.
 
 1. Push this project to a **private GitHub repository**. No Git remote is configured in this workspace yet.
 2. In Render, create a Blueprint from that repository and apply `render.yaml`. Set `CLIENT_ORIGIN` to the exact Vercel production origin, for example `https://cognix-typing-combat.vercel.app` (no path or trailing slash). If that domain is not known yet, temporarily use `https://pending.invalid`, deploy, then replace it with the actual Vercel origin and redeploy.
