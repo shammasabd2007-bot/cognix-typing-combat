@@ -1,0 +1,309 @@
+import express from "express";
+import http from "node:http";
+import cors from "cors";
+import dotenv from "dotenv";
+import { Server } from "socket.io";
+import { randomInt, randomUUID } from "node:crypto";
+
+dotenv.config();
+const app=express();
+const production=process.env.NODE_ENV==="production";
+const allowedOrigins=(process.env.CLIENT_ORIGIN||"").split(",").map(origin=>origin.trim()).filter(Boolean);
+if(production&&(!allowedOrigins.length||allowedOrigins.includes("*")))throw new Error("Set CLIENT_ORIGIN to the exact frontend origin(s) before running in production.");
+const corsOrigin=allowedOrigins.length?allowedOrigins:true;
+app.use(cors({origin:corsOrigin}));
+app.get("/api/health",(_req,res)=>res.json({ok:true,name:"Cognix Typing Combat"}));
+const server=http.createServer(app);
+const io=new Server(server,{cors:{origin:corsOrigin},allowRequest:(req,callback)=>callback(null,!production||(typeof req.headers.origin==="string"&&allowedOrigins.includes(req.headers.origin))),pingInterval:20000,pingTimeout:25000});
+
+const rooms=new Map();
+const PASSAGES={
+ team:"Practice makes progress when patience meets purpose. Focus on accuracy, keep a steady rhythm, and let every keystroke count. Stay calm, trust your training, and finish strong. A clear mind finds its pace, a steady hand avoids mistakes, and every careful word brings your squad closer to victory. Breathe, concentrate, and keep moving forward until the final moment.",
+ final:"Extraordinary perseverance transforms difficult challenges into memorable achievements. Precision, concentration, consistency, and calm decision making separate a good attempt from a great performance. Every deliberate keystroke demonstrates discipline, resilience, and the ability to maintain accuracy under pressure.",
+ code:`#include <stdio.h>\n\nint main(void) {\n    int number;\n    printf("Enter a number: ");\n    scanf("%d", &number);\n\n    if (number % 2 == 0) {\n        printf("Even number\\n");\n    } else {\n        printf("Odd number\\n");\n    }\n    return 0;\n}`
+};
+const PLAYER_AVATARS=["🐻","🦊","🐼","🐸","🐵","🐱","🐨","🦌","🐷","🐰","🐻‍❄️","🧸","🦄","🐉","🧙","🦅","🦋","🐢","🐬","🦈","🐺","🐯","🦉","🦇","🐙","🦖","🦚","🐴","🦓","🦛","🦫","🐥"];
+const LETTER_RUSH_CHARACTERS="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const roundKey=r=>String(r);
+function newCode(){let c;do{c=String(randomInt(100000,1000000))}while(rooms.has(c));return c}
+function approvedPlayers(room){return [...room.players.values()].filter(p=>p.approved)}
+function rankPlayers(room){return approvedPlayers(room).sort((a,b)=>b.total-a.total || a.joinedAt-b.joinedAt)}
+function serialize(room,includeRequests=false){
+ const players=[...room.players.values()].filter(p=>includeRequests||p.approved).map(p=>({id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club,approved:p.approved,group:p.group,scores:p.scores,total:p.total,connected:p.connected,stats:p.stats,qualified:p.qualified,finalProgress:p.finalProgress,finishOrder:p.finishOrder}));
+ const state={code:room.code,status:room.status,round:room.round,settings:room.settings,players,groups:room.groups,game:room.game?{active:room.game.active,kind:room.game.kind,round:room.game.round,duration:room.game.duration,startsAt:room.game.startsAt,endsAt:room.game.endsAt,text:room.game.text,targets:room.game.targets,qualifiers:room.game.qualifiers}:null,finishers:room.finishers};
+ if(includeRequests)state.requests=[...room.players.values()].filter(p=>!p.approved).map(p=>({id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club}));
+ return state;
+}
+function emitRoom(room){
+ io.to(room.code).emit("room:update",serialize(room));
+ if(room.hostId)io.to(room.hostId).emit("host:room-update",serialize(room,true));
+}
+function findPlayer(socketId){for(const room of rooms.values()){const p=room.players.get(socketId);if(p)return{room,player:p}}return null}
+function getRoom(code){return rooms.get(String(code||"").trim())}
+function clamp(n,min,max){return Math.max(min,Math.min(max,n))}
+function gameElapsed(room){return clamp((Date.now()-room.game.startsAt)/1000,1,room.game.duration)}
+function computeStats(text,target,elapsedSeconds){
+ const typed=String(text??"").slice(0,Math.max(target.length,1));
+ let correctChars=0;
+ for(let i=0;i<typed.length;i++)if(typed[i]===target[i])correctChars++;
+ const minutes=Math.max(elapsedSeconds,1)/60;
+ const rawWpm=Math.round(typed.length/5/minutes);
+ const wpm=Math.round(correctChars/5/minutes);
+ const accuracy=typed.length?Math.round(correctChars/typed.length*100):0;
+ const errors=typed.length-correctChars;
+ const score=Math.round(clamp(wpm,0,200)*(0.7+0.3*accuracy/100));
+ return {wpm,rawWpm,accuracy,correctChars,typedChars:typed.length,errors,score};
+}
+function makeLetterRushTargets(duration){
+ const durationMs=duration*1000,targets=[];
+ let spawnAt=0,index=0;
+ while(spawnAt<durationMs){
+   const pace=spawnAt/durationMs;
+   const travelMs=Math.round(10000-pace*4000);
+   targets.push({id:`letter-${index}`,text:LETTER_RUSH_CHARACTERS[randomInt(LETTER_RUSH_CHARACTERS.length)],spawnAt,travelMs});
+   spawnAt+=Math.round(1800-pace*450);
+   index++;
+ }
+ return targets;
+}
+function letterRushStats(p){
+ const stats=p.stats["3"]||{hits:0,misses:0,wrong:0,streak:0,bestStreak:0};
+ return {...stats};
+}
+function publishLetterRushScore(room,p,scoreDelta,stats=letterRushStats(p),broadcast=true){
+ const score=Math.max(0,(p.scores["3"]||0)+scoreDelta);
+ submitIndividual(room,p,3,score,stats);
+ if(broadcast)io.to(room.code).emit("player:score-update",{playerId:p.id,score:p.scores["3"],total:p.total,stats});
+}
+function expireLetterRushTargets(room,now=Date.now()){
+ const game=room.game,missedByPlayer=new Map();
+ for(const target of game.targets){
+   const expiry=game.startsAt+target.spawnAt+target.travelMs;
+   if(expiry>now||expiry>=game.endsAt||game.expiredTargets.has(target.id))continue;
+   game.expiredTargets.add(target.id);
+   for(const p of approvedPlayers(room)){
+     if(p.hitLetterIds.has(target.id))continue;
+     const misses=missedByPlayer.get(p.id)||{player:p,count:0};
+     misses.count++;
+     missedByPlayer.set(p.id,misses);
+   }
+ }
+ for(const {player,count} of missedByPlayer.values()){
+   const stats=letterRushStats(player);
+   stats.misses+=count;
+   stats.streak=0;
+   publishLetterRushScore(room,player,0,stats,false);
+ }
+ if(missedByPlayer.size)emitRoom(room);
+}
+function scheduleLetterRushExpiry(room){
+ if(!room.game?.active||room.game.kind!=="letters")return;
+ if(room.letterTimer){clearTimeout(room.letterTimer);room.letterTimer=null;}
+ const next=room.game.targets
+   .filter(target=>!room.game.expiredTargets.has(target.id))
+   .map(target=>room.game.startsAt+target.spawnAt+target.travelMs)
+   .filter(expiry=>expiry>Date.now()&&expiry<room.game.endsAt)
+   .sort((a,b)=>a-b)[0];
+ if(!next)return;
+ room.letterTimer=setTimeout(()=>{
+   room.letterTimer=null;
+   if(!room.game?.active||room.game.kind!=="letters")return;
+   expireLetterRushTargets(room);
+   scheduleLetterRushExpiry(room);
+ },Math.max(0,next-Date.now()));
+}
+function submitIndividual(room,p,round,score,stats){
+ const key=roundKey(round);
+ p.scores[key]=Math.max(0,Math.round(score));
+ p.stats[key]=stats||p.stats[key]||null;
+ p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);
+}
+function finishTeamRound(room){
+ if(room.round!==1) return;
+ const groups=room.groups||[];
+ for(const g of groups){
+   if(room.teamScoredGroups.has(g.id))continue;
+   const members=approvedPlayers(room).filter(p=>p.group===g.id);
+   if(!members.length)continue;
+   const submitted=members.filter(p=>p.roundSubmissions?.["1"]);
+   if(!submitted.length)continue;
+   if(submitted.length!==members.length&&room.game?.active)continue;
+   const avg=Math.round(submitted.reduce((s,p)=>s+p.roundSubmissions["1"].score,0)/members.length);
+   for(const p of members){
+     p.scores["1"]=avg;
+     p.stats["1"]={...(p.roundSubmissions?.["1"]?.stats||{}),teamAverage:avg,teamSize:members.length,submitted:!!p.roundSubmissions?.["1"]};
+     p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);
+   }
+   room.teamScoredGroups.add(g.id);
+ }
+ room.teamScored=groups.every(g=>room.teamScoredGroups.has(g.id));
+}
+function endGame(room){
+ if(!room.game?.active)return;
+ room.game.active=false;
+ if(room.letterTimer){clearTimeout(room.letterTimer);room.letterTimer=null;}
+ if(room.round===1)finishTeamRound(room);
+ room.status="round-finished";
+ emitRoom(room);
+ io.to(room.code).emit("game:ended",{round:room.round});
+}
+function startGame(room,round){
+ const approved=approvedPlayers(room);
+ if(!approved.length)return {ok:false,error:"Approve at least one player first."};
+ let kind,duration,text=null,targets=null;
+ if(round===1){
+   kind="team";duration=room.settings.teamSeconds;text=PASSAGES.team;room.teamScored=false;room.teamScoredGroups=new Set();
+   for(const p of approved){p.roundSubmissions["1"]=null;delete p.scores["1"];delete p.stats["1"];p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
+ }
+ else if(round===2){kind="code";duration=room.settings.codeSeconds;text=PASSAGES.code;}
+ else if(round===3){kind="letters";duration=room.settings.wordfallSeconds;targets=makeLetterRushTargets(duration);}
+ else {kind="final";duration=room.settings.finalSeconds;text=PASSAGES.final;}
+ const startsAt=Date.now()+1500;
+ room.round=round;room.status="playing";room.finishers=[];
+ room.game={active:true,kind,round,duration,text,targets,expiredTargets:new Set(),startsAt,endsAt:startsAt+duration*1000,qualifiers:round===4?approved.filter(p=>p.qualified).map(p=>p.id):[]};
+ for(const p of approved){
+   p.roundSubmissions=p.roundSubmissions||{};
+   p.submittedRounds=p.submittedRounds||new Set();
+   p.submittedRounds.delete(roundKey(round));
+   if(round===4 && !p.qualified)continue;
+   p.finalProgress=round===4?0:p.finalProgress;
+   p.finishOrder=null;
+   if(round===3){p.hitLetterIds=new Set();p.scores["3"]=0;p.stats["3"]={hits:0,misses:0,wrong:0,streak:0,bestStreak:0};p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
+ }
+ emitRoom(room);
+ io.to(room.code).emit("game:countdown",{round,kind,duration,startsAt,endsAt:room.game.endsAt,text,targets,qualifiers:room.game.qualifiers});
+ if(round===3)scheduleLetterRushExpiry(room);
+ room.timer=setTimeout(()=>{const current=getRoom(room.code);if(current?.game?.round===round)endGame(current)},Math.max(0,room.game.endsAt-Date.now()));
+ return {ok:true};
+}
+io.on("connection",socket=>{
+ socket.on("host:create",({hostName}={},ack=()=>{})=>{
+   const code=newCode(),room={code,hostId:socket.id,hostToken:randomUUID(),hostName:String(hostName||"Cognix Host").slice(0,60),status:"lobby",round:0,players:new Map(),groups:[],game:null,finishers:[],teamScored:false,teamScoredGroups:new Set(),settings:{maxPlayers:100,teamSeconds:30,codeSeconds:60,wordfallSeconds:30,finalSeconds:60,groupSize:3}};
+   rooms.set(code,room);socket.join(code);ack({ok:true,code,hostToken:room.hostToken,room:serialize(room,true)});emitRoom(room);
+ });
+ socket.on("host:reconnect",({code,hostToken}={},ack=()=>{})=>{
+   const room=getRoom(code);if(!room||room.hostToken!==hostToken)return ack({ok:false,error:"Host session not found. Create a new room."});
+   room.hostId=socket.id;socket.join(room.code);ack({ok:true,room:serialize(room,true)});emitRoom(room);
+ });
+ socket.on("host:delete-room",({code}={},ack=()=>{})=>{
+   const room=getRoom(code);if(!room)return ack({ok:false,error:"Arena not found; it may already have been deleted."});
+   if(room.hostId!==socket.id)return ack({ok:false,error:"Only the current host can delete this arena."});
+   if(room.timer)clearTimeout(room.timer);
+   if(room.letterTimer)clearTimeout(room.letterTimer);
+   io.to(room.code).emit("room:closed");
+   for(const player of room.players.values())io.sockets.sockets.get(player.id)?.leave(room.code);
+   socket.leave(room.code);
+   rooms.delete(room.code);
+   ack({ok:true});
+ });
+ socket.on("player:join",({code,name,gameName,club,avatar}={},ack=()=>{})=>{
+   const room=getRoom(code);if(!room)return ack({ok:false,error:"Room code not found."});
+   if(room.status==="playing")return ack({ok:false,error:"A round is running. Ask the host if late joining is allowed."});
+   if(room.round>0)return ack({ok:false,error:"This competition has started and the player roster is locked."});
+   if(room.players.size>=room.settings.maxPlayers)return ack({ok:false,error:"Room is full."});
+   name=String(name||"").trim().slice(0,50);gameName=String(gameName||"").trim().slice(0,30);
+   if(!name||!gameName||!["Cognix","Open Source Club (OSC)"].includes(club)||!PLAYER_AVATARS.includes(avatar))return ack({ok:false,error:"Enter your name, game name, choose an avatar, and select your club."});
+   if([...room.players.values()].some(p=>p.gameName.toLowerCase()===gameName.toLowerCase()))return ack({ok:false,error:"That game name is already in use."});
+   const p={id:socket.id,name,gameName,avatar,club,approved:false,group:null,scores:{},total:0,stats:{},connected:true,joinedAt:Date.now(),roundSubmissions:{},qualified:false,finalProgress:0,finishOrder:null};
+   room.players.set(socket.id,p);socket.join(room.code);ack({ok:true,roomCode:room.code,playerId:p.id});
+   io.to(room.hostId).emit("player:request",{id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club});emitRoom(room);
+ });
+ socket.on("host:decision",({code,playerId,approved}={})=>{
+   const room=getRoom(code);if(!room||room.hostId!==socket.id)return;
+   const p=room.players.get(playerId);if(!p)return;
+   if(approved)p.approved=true;else{io.to(playerId).emit("player:rejected");room.players.delete(playerId);}
+   io.to(playerId).emit("player:approval",{approved:!!approved});emitRoom(room);
+ });
+ socket.on("host:settings",({code,settings}={})=>{
+   const room=getRoom(code);if(!room||room.hostId!==socket.id)return;
+   for(const key of ["teamSeconds","codeSeconds","wordfallSeconds","finalSeconds"]){const n=Number(settings?.[key]);if(Number.isInteger(n)&&n>=15&&n<=180)room.settings[key]=n;}
+   const size=Number(settings?.groupSize);if(Number.isInteger(size)&&size>=2&&size<=8)room.settings.groupSize=size;
+   emitRoom(room);
+ });
+ socket.on("host:groups",({code,groupSize}={})=>{
+   const room=getRoom(code);if(!room||room.hostId!==socket.id)return;
+   if(room.status==="playing")return socket.emit("host:error",{message:"Finish the current round before changing groups."});
+   if(room.round>0)return socket.emit("host:error",{message:"Groups cannot be changed after Round 1 has started."});
+   const players=approvedPlayers(room);if(players.length<2)return socket.emit("host:error",{message:"Approve at least two players before creating groups."});
+   const size=clamp(Number(groupSize)||room.settings.groupSize,2,8);
+   for(let i=players.length-1;i>0;i--){const j=randomInt(i+1);[players[i],players[j]]=[players[j],players[i]];}
+   room.groups=[];players.forEach((p,i)=>{p.group=Math.floor(i/size)+1;});
+   for(let i=0;i<Math.ceil(players.length/size);i++)room.groups.push({id:i+1,playerIds:players.filter(p=>p.group===i+1).map(p=>p.id)});
+   room.settings.groupSize=size;room.status="grouped";emitRoom(room);
+ });
+ socket.on("host:start-round",({code,round}={})=>{
+   const room=getRoom(code);if(!room||room.hostId!==socket.id)return;
+   if(room.game?.active)return socket.emit("host:error",{message:"A round is already running."});
+   const r=Number(round);if(![1,2,3,4].includes(r))return;
+   if(r!==room.round+1)return socket.emit("host:error",{message:`Rounds must be played in order. The next round is Round ${room.round+1}.`});
+   if(room.round>0&&room.status!=="round-finished")return socket.emit("host:error",{message:"The current round must finish before the next round can start."});
+   const players=rankPlayers(room);
+   if(r===1&&!room.groups.length)return socket.emit("host:error",{message:"Create groups before starting Round 1."});
+   if(r===4){
+     const top=players.slice(0,10);if(!top.length)return socket.emit("host:error",{message:"No approved players."});
+     const ids=new Set(top.map(p=>p.id));for(const p of players)p.qualified=ids.has(p.id);
+   }else for(const p of players)p.qualified=true;
+   const result=startGame(room,r);if(!result.ok)socket.emit("host:error",{message:result.error});
+ });
+ socket.on("player:submit-typing",({code,round,text}={})=>{
+   const room=getRoom(code),p=room?.players.get(socket.id);if(!room||!p||!p.approved||!room.game?.active)return;
+   const r=room.game.round;if(Number(round)!==r||!["team","code","final"].includes(room.game.kind))return;
+   if(r===4&&!p.qualified)return;
+   if(Date.now()<room.game.startsAt)return;
+   p.submittedRounds=p.submittedRounds||new Set();
+   if(p.submittedRounds.has(roundKey(r)))return;
+   p.submittedRounds.add(roundKey(r));
+   const stats=computeStats(text,room.game.text,gameElapsed(room));
+   const score=stats.score;
+   if(r===1){p.roundSubmissions["1"]={score,stats};p.stats["1"]={...stats,submitted:true};
+     finishTeamRound(room);
+   }else{
+     submitIndividual(room,p,r,score,stats);
+     if(r===4){
+       p.finalProgress=Math.min(100,Math.floor(String(text??"").length/room.game.text.length*100));
+       if(String(text??"").length>=room.game.text.length&&!room.finishers.includes(p.id)){room.finishers.push(p.id);p.finishOrder=room.finishers.length;p.finalProgress=100;}
+       io.to(room.code).emit("final:progress",{playerId:p.id,progress:p.finalProgress,finishOrder:p.finishOrder,gameName:p.gameName,stats});
+     }
+   }
+   emitRoom(room);
+ });
+ socket.on("player:final-progress",({code,text}={})=>{
+   const room=getRoom(code),p=room?.players.get(socket.id);if(!room||!p||!p.approved||room.round!==4||!room.game?.active||!p.qualified)return;
+   if(Date.now()<room.game.startsAt)return;
+   const typed=String(text??"").slice(0,room.game.text.length);
+   p.finalProgress=Math.min(99,Math.floor(typed.length/room.game.text.length*100));
+   const stats=computeStats(typed,room.game.text,gameElapsed(room));
+   io.to(room.code).emit("final:progress",{playerId:p.id,progress:p.finalProgress,gameName:p.gameName,stats});
+ });
+ socket.on("player:submit-letter",({code,character,round}={})=>{
+   const room=getRoom(code),p=room?.players.get(socket.id),game=room?.game;
+   if(!room||!p||!p.approved||!game?.active||game.kind!=="letters"||Number(round)!==3)return;
+   const now=Date.now();if(now<game.startsAt||now>=game.endsAt)return;
+   expireLetterRushTargets(room,now);
+   scheduleLetterRushExpiry(room);
+   const typed=String(character??"").toUpperCase().slice(0,1);
+   if(!/^[A-Z0-9]$/.test(typed))return;
+   const target=game.targets.find(item=>!game.expiredTargets.has(item.id)&&!p.hitLetterIds.has(item.id)&&now>=game.startsAt+item.spawnAt&&now<game.startsAt+item.spawnAt+item.travelMs);
+   if(!target)return;
+   const stats=letterRushStats(p);
+   if(target.text===typed){
+     p.hitLetterIds.add(target.id);
+     stats.hits++;
+     stats.streak++;
+     stats.bestStreak=Math.max(stats.bestStreak,stats.streak);
+     const bonus=stats.streak%10===0?5:0;
+     publishLetterRushScore(room,p,2+bonus,stats);
+     io.to(p.id).emit("letterrush:hit",{letterId:target.id});
+   }else{
+     stats.wrong++;
+     stats.streak=0;
+     publishLetterRushScore(room,p,-3,stats);
+   }
+ });
+ socket.on("disconnect",()=>{
+   const found=findPlayer(socket.id);if(found){found.player.connected=false;emitRoom(found.room)}
+   for(const room of rooms.values())if(room.hostId===socket.id)io.to(room.code).emit("host:disconnected");
+ });
+});
+const port=Number(process.env.PORT)||7001;
+server.listen(port,"0.0.0.0",()=>console.log(`Cognix Typing Combat listening on ${port}`));
