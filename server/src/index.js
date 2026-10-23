@@ -74,6 +74,10 @@ function sendCurrentGame(socket,room){
 function findPlayer(socketId){for(const room of rooms.values()){const p=room.players.get(socketId);if(p)return{room,player:p}}return null}
 function getRoom(code){return rooms.get(String(code||"").trim())}
 function clamp(n,min,max){return Math.max(min,Math.min(max,n))}
+function isSingleCharacterEdit(previous,next){
+ return next.length===previous.length+1&&next.startsWith(previous)
+   ||previous.length===next.length+1&&previous.startsWith(next);
+}
 function gameElapsed(room){return clamp((Date.now()-room.game.startsAt)/1000,1,room.game.duration)}
 function computeStats(text,target,elapsedSeconds){
  const typed=String(text??"").slice(0,Math.max(target.length,1));
@@ -357,20 +361,20 @@ io.on("connection",socket=>{
    const r=room.game.round;if(Number(round)!==r||!["team","code","final"].includes(room.game.kind))return;
    if(r===4&&!p.qualified)return;
    if(Date.now()<room.game.startsAt)return;
+   const typed=String(text??""),draft=p.typingDrafts?.[roundKey(r)]||"";
+   if(typed!==draft)return;
    p.submittedRounds=p.submittedRounds||new Set();
    if(p.submittedRounds.has(roundKey(r)))return;
    p.submittedRounds.add(roundKey(r));
-   p.typingDrafts=p.typingDrafts||{};
-   p.typingDrafts[roundKey(r)]=String(text??"").slice(0,room.game.text.length);
-   const stats=computeStats(text,room.game.text,gameElapsed(room));
+   const stats=computeStats(draft,room.game.text,gameElapsed(room));
    const score=stats.score;
    if(r===1){p.roundSubmissions["1"]={score,stats};p.stats["1"]={...stats,submitted:true};
      finishTeamRound(room);
    }else{
      submitIndividual(room,p,r,score,stats);
      if(r===4){
-       p.finalProgress=Math.min(100,Math.floor(String(text??"").length/room.game.text.length*100));
-       if(String(text??"").length>=room.game.text.length&&!room.finishers.includes(p.id)){room.finishers.push(p.id);p.finishOrder=room.finishers.length;p.finalProgress=100;}
+       p.finalProgress=Math.min(100,Math.floor(draft.length/room.game.text.length*100));
+       if(draft.length>=room.game.text.length&&!room.finishers.includes(p.id)){room.finishers.push(p.id);p.finishOrder=room.finishers.length;p.finalProgress=100;}
        io.to(room.code).emit("final:progress",{playerId:p.id,progress:p.finalProgress,finishOrder:p.finishOrder,gameName:p.gameName,stats});
      }
    }
@@ -382,12 +386,15 @@ io.on("connection",socket=>{
    if(game.round===4&&!p.qualified)return;
    if(Date.now()<game.startsAt)return;
    p.typingDrafts=p.typingDrafts||{};
-   p.typingDrafts[roundKey(game.round)]=String(text??"").slice(0,game.text.length);
+   const previous=p.typingDrafts[roundKey(game.round)]||"",next=String(text??"");
+   if(next.length>game.text.length||!isSingleCharacterEdit(previous,next))return;
+   p.typingDrafts[roundKey(game.round)]=next;
  });
  socket.on("player:final-progress",({code,text}={})=>{
    const room=getRoom(code),p=room?.players.get(socket.id);if(!room||!p||!p.approved||room.round!==4||!room.game?.active||!p.qualified)return;
    if(Date.now()<room.game.startsAt)return;
-   const typed=String(text??"").slice(0,room.game.text.length);
+   const typed=String(text??"");
+   if(typed!==(p.typingDrafts?.["4"]||""))return;
    p.finalProgress=Math.min(99,Math.floor(typed.length/room.game.text.length*100));
    const stats=computeStats(typed,room.game.text,gameElapsed(room));
    io.to(room.code).emit("final:progress",{playerId:p.id,progress:p.finalProgress,gameName:p.gameName,stats});

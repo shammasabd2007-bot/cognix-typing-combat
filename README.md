@@ -13,6 +13,7 @@ React + Vite + Express + Socket.IO multiplayer typing competition.
 - Four sequential host-controlled rounds: team typing, C-code typing, an accelerating moving-character challenge, and the final race.
 - Server-side group-average score assignment for Round 1 when players submit results.
 - Live character feedback, WPM (correct characters divided by five per minute), accuracy, errors, and normalized score calculation.
+- Active typing rounds block clipboard copy, cut, paste, and dropped text. The server accepts only one-character typing or backspace edits and scores only the server-verified draft.
 - Live leaderboard with round scores and totals.
 - Round 3 sends a continuous single-lane stream of mixed letters and numbers from left to right; each character takes 10 seconds to cross initially, gradually reaching 6 seconds, while new characters arrive every 1.8 to 1.35 seconds.
 - Round 3 scores characters typed in order, adds combo bonuses, deducts points for wrong keys and missed characters, and advances to the next active character after a miss.
