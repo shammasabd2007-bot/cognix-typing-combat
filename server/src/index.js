@@ -214,7 +214,8 @@ function computeStats(text,target,elapsedSeconds){
 }
 function submitIndividual(room,p,round,score,stats){
  const key=roundKey(round);
- p.scores[key]=Math.max(0,round===1?Number(score.toFixed(9)):Math.round(score));
+ const roundScore=round===2||round===4?Math.round(score/2):round===1?Number(score.toFixed(9)):Math.round(score);
+ p.scores[key]=Math.max(0,roundScore);
  p.stats[key]=stats||p.stats[key]||null;
  p.total=Number(Object.values(p.scores).reduce((a,b)=>a+b,0).toFixed(9));
 }
@@ -224,7 +225,7 @@ function scoreTeamRelay(room){
  const fastestTime=teams[0].elapsedMs;
  teams.forEach((team,index)=>{
   team.place=index>0&&team.elapsedMs===teams[index-1].elapsedMs?teams[index-1].place:index+1;
-  team.score=Math.max(1,Number((50*fastestTime/team.elapsedMs).toFixed(9)));
+  team.score=Math.max(1,Number((100*fastestTime/team.elapsedMs).toFixed(9)));
   for(const leg of team.legs){
    const player=room.players.get(leg.playerId);
    if(!player)continue;
@@ -270,6 +271,19 @@ function finalizeUnfinishedTeamRelay(room){
   }
  }
 }
+function finalizeArenaScores(room){
+ const arena=room.game?.arena;
+ if(!arena)return;
+ const fighters=approvedPlayers(room).map(player=>({player,entity:arena.entities.find(entity=>entity.id===player.id)}));
+ const highestScore=Math.max(0,...fighters.map(({entity})=>entity?.score||0));
+ for(const {player,entity} of fighters){
+  const rawScore=entity?.score||0;
+  player.scores["3"]=highestScore?Math.round(rawScore*100/highestScore):0;
+  player.stats["3"]={...(player.stats["3"]||{}),combatScore:rawScore,submitted:true};
+  player.submittedRounds.add("3");
+  player.total=Number(Object.values(player.scores).reduce((sum,score)=>sum+score,0).toFixed(9));
+ }
+}
 function endGame(room){
  if(!room.game?.active)return;
  for(const timer of room.game.readyTimers||[])clearTimeout(timer);
@@ -278,7 +292,7 @@ function endGame(room){
  if(room.game.kind==="team"){
    finalizeUnfinishedTeamRelay(room);
  }else if(room.game.kind==="arena"){
-   for(const p of approvedPlayers(room)){p.stats["3"]={...(p.stats["3"]||{}),submitted:true};p.submittedRounds.add("3");}
+   finalizeArenaScores(room);
  }else{
    for(const p of approvedPlayers(room)){
      if(round===4&&!p.qualified)continue;
