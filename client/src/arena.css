@@ -1,0 +1,47 @@
+.arena-combat-layout{display:grid;grid-template-columns:minmax(0,1fr) 245px;gap:18px;align-items:start;margin:14px 0}
+.arena-view{position:relative;width:min(100%,440px);aspect-ratio:1;margin:0 auto;overflow:hidden;border:7px solid #242936;border-radius:50%;background:radial-gradient(circle at 50% 45%,#1d2630 0%,#121720 58%,#0b0e14 100%);box-shadow:0 0 0 1px #59607155,0 18px 55px #0008,inset 0 0 50px #0009;isolation:isolate}
+.arena-grid{position:absolute;inset:-30%;background-image:linear-gradient(#8792a01b 1px,transparent 1px),linear-gradient(90deg,#8792a01b 1px,transparent 1px);background-size:34px 34px;mask-image:radial-gradient(circle,#000 25%,transparent 75%);pointer-events:none}
+.arena-vignette{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle,transparent 48%,#090c12a8 100%);pointer-events:none}
+.arena-center-mark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#b74442;font:900 clamp(40px,9vw,88px) 'Barlow Condensed';letter-spacing:-5px;opacity:.075;text-align:center;pointer-events:none}
+.arena-center-mark span{display:block;font:9px 'DM Mono';letter-spacing:4px}
+.arena-radius-ring{position:absolute;inset:12%;border:1px dashed #d5a24921;border-radius:50%;pointer-events:none}
+.arena-fighter,.arena-own{position:absolute;z-index:2;display:flex;align-items:center;flex-direction:column;gap:3px;transform:translate(-50%,-50%);transition:left .12s linear,top .12s linear;pointer-events:none;white-space:nowrap}
+.arena-word{padding:5px 8px;border:1px solid #914648;border-radius:5px;background:#28171cf2;color:#ffe6d0;font:600 11px 'DM Mono';box-shadow:0 4px 14px #0009,0 0 14px #e64a3520}
+.arena-bot .arena-word{border-color:#426b61;background:#122520f2;color:#b5f0d4}
+.arena-avatar{display:grid;width:39px;height:39px;place-items:center;border:2px solid #a44448;border-radius:13px;background:linear-gradient(145deg,#282b36,#151820);font-size:23px;box-shadow:0 5px 16px #0009}
+.arena-bot .arena-avatar{border-color:#477e68}
+.arena-name{max-width:100px;overflow:hidden;padding:2px 5px;border:1px solid #414653;border-radius:4px;background:#10131ad9;color:#c9cbd1;font:8px 'DM Mono';text-overflow:ellipsis}
+.arena-own{z-index:5;left:50%;top:50%;gap:5px;transform:translate(-50%,-50%)}
+.arena-own .arena-avatar{width:50px;height:50px;border:2px solid var(--gold);border-radius:17px;background:linear-gradient(145deg,#713b3b,#25191e);font-size:30px;box-shadow:0 0 0 6px #f4b84b19,0 0 25px #ff584a66}
+.arena-own .arena-name{border-color:#8d6330;color:#ffdb8f}
+.arena-fighter.arena-hitflash .arena-word{animation:arena-hit-pop .26s ease-out;border-color:#f2bd56;background:#573b16;color:#fff0bc}
+@keyframes arena-hit-pop{50%{transform:scale(1.18);box-shadow:0 0 24px #ffc45b99}}
+.arena-world-hint{position:absolute;z-index:6;right:0;bottom:8%;left:0;color:#9298a5;font:8px 'DM Mono';letter-spacing:1.3px;text-align:center;pointer-events:none}
+.arena-side-panel{display:grid;gap:12px}
+.arena-stat-panel,.arena-ranking-panel{padding:15px;border:1px solid #343946;background:linear-gradient(145deg,#171b25,#10131a)}
+.arena-stat-primary{display:flex;align-items:end;justify-content:space-between;padding-bottom:12px;border-bottom:1px solid #343946}
+.arena-stat-primary small,.arena-stat-grid small{color:#858d9c;font:9px 'DM Mono';letter-spacing:1px}
+.arena-stat-primary strong{color:var(--gold);font:800 38px 'Barlow Condensed';line-height:.9}
+.arena-stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px 0}
+.arena-stat-grid>div{display:grid;gap:4px}
+.arena-stat-grid b{color:#f3f1ec;font:700 22px 'Barlow Condensed'}
+.arena-accuracy{display:flex;justify-content:space-between;padding-top:10px;border-top:1px solid #343946;color:#9198a6;font:9px 'DM Mono';letter-spacing:1px}
+.arena-accuracy b{color:#62dfa1}
+.arena-panel-heading{display:flex;justify-content:space-between;margin-bottom:10px;color:#d3d4da;font:10px 'DM Mono';letter-spacing:1px}
+.arena-panel-heading small{color:#858d9c}
+.arena-ranks{display:grid;gap:2px}
+.arena-rank-row{display:grid;grid-template-columns:22px 25px minmax(0,1fr) auto;align-items:center;gap:6px;padding:7px 2px;border-top:1px solid #ffffff0a}
+.arena-rank-number{color:#78808e;font:9px 'DM Mono'}
+.arena-rank-emoji{font-size:16px}
+.arena-rank-row>b{overflow:hidden;color:#e3e3e8;font:600 10px 'DM Mono';text-overflow:ellipsis;white-space:nowrap}
+.arena-rank-row>strong{color:var(--gold);font:700 13px 'DM Mono'}
+.arena-input-label{position:sticky;top:82px;z-index:8;display:grid;gap:6px;margin:10px -6px 14px;padding:10px 12px;border:1px solid #41414a;border-radius:7px;background:linear-gradient(100deg,#19161bee,#11141bee);box-shadow:0 8px 24px #0009;color:#aeb3c0;font:10px 'DM Mono';letter-spacing:1px;backdrop-filter:blur(14px)}
+.arena-input{width:100%;min-height:52px;padding:0 16px;border:1px solid #744043;border-radius:6px;outline:none;background:linear-gradient(100deg,#17151a,#11131a);color:#fff0d6;font:600 16px 'DM Mono';letter-spacing:1px;box-shadow:inset 0 0 20px #0005,0 5px 20px #0004}
+.arena-input:focus{border-color:var(--gold);box-shadow:0 0 0 3px #ffc45b1a,inset 0 0 20px #0005}
+.arena-input:disabled{opacity:.65}
+.arena-input-label small{min-height:15px;color:#989eac;font:10px 'DM Mono';letter-spacing:0}
+.arena-rules{display:flex;flex-wrap:wrap;gap:10px 20px;margin-top:14px;color:#818897;font:8px 'DM Mono';letter-spacing:.6px}
+.arena-rules b{margin-left:4px;color:var(--gold);font-weight:500}
+.arena-host-panel .arena-ranks{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 18px}
+@media(max-width:900px){.arena-combat-layout{grid-template-columns:minmax(0,1fr)}.arena-view{width:min(100%,440px)}.arena-side-panel{grid-template-columns:1fr 1fr;align-items:start}.arena-stat-panel,.arena-ranking-panel{min-height:100%}}
+@media(max-width:600px){.arena-combat-layout{gap:12px}.arena-view{width:min(100%,94vw);border-width:5px}.arena-avatar{width:33px;height:33px;border-radius:11px;font-size:20px}.arena-own .arena-avatar{width:43px;height:43px;font-size:26px}.arena-word{padding:4px 6px;font-size:9px}.arena-name{max-width:75px;font-size:7px}.arena-side-panel{grid-template-columns:1fr}.arena-stat-panel{display:grid;grid-template-columns:1fr 1.4fr;gap:12px;align-items:center}.arena-stat-primary{height:100%;flex-direction:column;align-items:flex-start;justify-content:center;gap:8px;border-right:1px solid #343946;border-bottom:0}.arena-stat-primary strong{font-size:34px}.arena-stat-grid{padding:0}.arena-accuracy{grid-column:1/-1}.arena-input{min-height:48px;padding:0 12px;font-size:13px}.arena-world-hint{font-size:7px;letter-spacing:.8px}}

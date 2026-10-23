@@ -4,6 +4,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { Server } from "socket.io";
 import { randomInt, randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
 
 dotenv.config();
 const app=express();
@@ -23,20 +24,32 @@ const PASSAGES={
  final:"Extraordinary perseverance transforms difficult challenges into memorable achievements. Precision, concentration, consistency, and calm decision making separate a good attempt from a great performance. Every deliberate keystroke demonstrates discipline, resilience, and the ability to maintain accuracy under pressure.",
  code:`#include <stdio.h>\n\nint main(void) {\n    int number;\n    printf("Enter a number: ");\n    scanf("%d", &number);\n\n    if (number % 2 == 0) {\n        printf("Even number\\n");\n    } else {\n        printf("Odd number\\n");\n    }\n    return 0;\n}`
 };
+const RELAY_BONUS_WORDS="Stay focused, type carefully, and help your squad finish strong.";
 const PLAYER_AVATARS=["⚔️","🛡️","🗡️","🏹","🥷","🧙","🧛","🧟","🦸‍♂️","🦹‍♀️","🧝‍♂️","👾","👽","🤖","💀","☠️","👻","🔥","⚡","💥","💣","🧨","🎯","🏆","🎮","🕹️","🚀","🛸","🪄","🔮","🪓","🪖"];
-const LETTER_RUSH_CHARACTERS="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const ARENA_WORLD={w:1800,h:1800};
+const ARENA_VIEW_RADIUS=230;
+const ARENA_BOT_COUNT=20;
+const ARENA_EMOJIS=["🦊","🐼","🐸","🐯","🐨","🐙","🦄","🐲","🐵","🐻","🐧","🦉","🐺","🐹","🦁","🐰","🐝","🦋","🐢","🐬","🦖","🐳","🦝","🐱","🐶","🐮","🐤","🦈","🦩","🦔","🦜","🐴","🐊","🦦"];
+const ARENA_NAMES=["PixelPilot","NovaType","KeyNinja","MintFox","RapidByte","CloudDash","EchoKeys","LunaTap","WordWizard","TinyComet","NeonOtter","QuickQuill","MellowPanda","TurboTurtle","DashKit","SyntaxCat","MoonMouse","ByteBard","VelvetBee","CometKid","RogueKoala","FrostByte","KiteRunner","JellyType"];
+const ARENA_WORDS="amber orbit pixel velvet comet ripple prism lantern meadow swift breeze puzzle rhythm galaxy copper forest silver rocket marble feather candle pocket thunder whisper planet window jungle button magnet shadow sparkle sunrise signal wonder crystal canyon maple river focus motion gentle violet mirror pebble blossom starlight compass bubble lemon cactus echo rapid typing challenge smooth drift keyboard lightning speed tap turbo".split(" ");
+const randomFrom=items=>items[randomInt(items.length)];
+const nextArenaWord=previous=>randomFrom(ARENA_WORDS.filter(word=>word!==previous));
 const roundKey=r=>String(r);
 function newCode(){let c;do{c=String(randomInt(100000,1000000))}while(rooms.has(c));return c}
 function approvedPlayers(room){return [...room.players.values()].filter(p=>p.approved)}
 function rankPlayers(room){return approvedPlayers(room).sort((a,b)=>b.total-a.total || a.joinedAt-b.joinedAt)}
 function serialize(room,includeRequests=false){
  const players=[...room.players.values()].filter(p=>includeRequests||p.approved).map(p=>({id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club,approved:p.approved,group:p.group,scores:p.scores,total:p.total,connected:p.connected,stats:p.stats,qualified:p.qualified,finalProgress:p.finalProgress,finishOrder:p.finishOrder}));
- const state={code:room.code,status:room.status,round:room.round,settings:room.settings,players,groups:room.groups,game:room.game?{active:room.game.active,kind:room.game.kind,round:room.game.round,duration:room.game.duration,startsAt:room.game.startsAt,endsAt:room.game.endsAt,text:room.game.text,targets:room.game.targets,qualifiers:room.game.qualifiers,relay:serializeRelay(room.game)}:null,finishers:room.finishers};
+ const state={code:room.code,status:room.status,round:room.round,settings:room.settings,players,groups:room.groups,game:room.game?{active:room.game.active,kind:room.game.kind,round:room.game.round,duration:room.game.duration,startsAt:room.game.startsAt,endsAt:room.game.endsAt,text:room.game.text,targets:room.game.targets,qualifiers:room.game.qualifiers,relay:serializeRelay(room.game),arena:serializeArena(room.game.arena)}:null,finishers:room.finishers};
  if(includeRequests)state.requests=[...room.players.values()].filter(p=>!p.approved).map(p=>({id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club}));
  return state;
 }
 function serializeRelay(game){
- return game?.relay?Object.values(game.relay).map(team=>({...team,legs:team.legs.map(leg=>({...leg}))})):null;
+ return game?.relay?Object.values(game.relay).map(({preciseStartedAt,...team})=>({...team,legs:team.legs.map(({preciseStartedAt,...leg})=>({...leg}))})):null;
+}
+function serializeArena(arena){
+ if(!arena)return null;
+ return {world:arena.world,entities:arena.entities.map(({turnAt,nextBotHit,...entity})=>({...entity})),serverNow:Date.now()};
 }
 function emitRoom(room){
  io.to(room.code).emit("room:update",serialize(room));
@@ -71,7 +84,7 @@ function scheduleReadyCountdown(room){
 function sendCurrentGame(socket,room){
  const game=room.game;
  if(!socket||!game?.active||Date.now()>=game.endsAt)return;
- socket.emit("game:countdown",{round:game.round,kind:game.kind,duration:game.duration,startsAt:game.startsAt,endsAt:game.endsAt,text:game.text,targets:game.targets,qualifiers:game.qualifiers,relay:serializeRelay(game),serverNow:Date.now()});
+ socket.emit("game:countdown",{round:game.round,kind:game.kind,duration:game.duration,startsAt:game.startsAt,endsAt:game.endsAt,text:game.text,targets:game.targets,qualifiers:game.qualifiers,relay:serializeRelay(game),arena:serializeArena(game.arena),serverNow:Date.now()});
  sendReadyCountdown(socket,room);
 }
 function findPlayer(socketId){for(const room of rooms.values()){const p=room.players.get(socketId);if(p)return{room,player:p}}return null}
@@ -95,20 +108,97 @@ function splitTeamRelayPassage(text,memberCount){
   const sentencesForLeg=legIndex===memberCount-1?sentencesLeft:Math.max(1,Math.round(sentencesLeft/legsLeft));
   const selected=sentences.slice(sentenceIndex,sentenceIndex+sentencesForLeg);
   const legText=selected.join("").trim();
-  legs.push(legText);
+  legs.push(`${legText?`${legText} `:""}${RELAY_BONUS_WORDS}`);
   sentenceIndex+=sentencesForLeg;
  }
  return legs;
 }
-function createTeamRelay(room,startsAt){
+function createTeamRelay(room,startsAt,preciseStartsAt){
  const relay={};
  for(const group of room.groups){
   const members=group.playerIds.map(id=>room.players.get(id)).filter(player=>player?.approved);
   if(!members.length)continue;
   const segments=splitTeamRelayPassage(PASSAGES.team,members.length);
-  relay[group.id]={groupId:group.id,currentLeg:0,startedAt:startsAt,finishedAt:null,elapsedMs:null,score:0,place:null,legs:members.map((player,index)=>({playerId:player.id,text:segments[index],progress:0,startedAt:index===0?startsAt:null,completedAt:null}))};
+  relay[group.id]={groupId:group.id,currentLeg:0,startedAt:startsAt,preciseStartedAt:preciseStartsAt,finishedAt:null,elapsedMs:null,score:0,place:null,legs:members.map((player,index)=>({playerId:player.id,text:segments[index],progress:0,startedAt:index===0?startsAt:null,preciseStartedAt:index===0?preciseStartsAt:null,completedAt:null}))};
  }
  return relay;
+}
+function createArena(room,startsAt){
+ const now=performance.now(),entities=[],usedNames=new Set(approvedPlayers(room).map(player=>player.gameName.toLowerCase()));
+ const place=(id,name,emoji,isBot)=>{
+  const angle=Math.random()*Math.PI*2,distance=isBot?100+Math.random()*650:Math.random()*220;
+  const x=ARENA_WORLD.w/2+Math.cos(angle)*distance,y=ARENA_WORLD.h/2+Math.sin(angle)*distance;
+  entities.push({id,name,emoji,word:nextArenaWord(""),x,y,angle:Math.random()*Math.PI*2,speed:isBot?28+Math.random()*20:34,score:0,isBot,connected:true,turnAt:now+900+Math.random()*2600,nextBotHit:now+2600+Math.random()*5000});
+ };
+ for(const player of approvedPlayers(room))place(player.id,player.gameName,player.avatar,false);
+ for(let index=0;index<ARENA_BOT_COUNT;index++){
+  const availableNames=ARENA_NAMES.filter(candidate=>!usedNames.has(candidate.toLowerCase()));
+  const name=availableNames.length?randomFrom(availableNames):`Dojo Rival ${index+1}`;
+  usedNames.add(name.toLowerCase());place(`arena-bot-${index+1}`,name,randomFrom(ARENA_EMOJIS),true);
+ }
+ return {world:ARENA_WORLD,entities,preciseStartsAt:now+(startsAt-Date.now()),lastTickAt:now,lastBroadcastAt:now};
+}
+function addArenaPlayer(room,player){
+ const arena=room.game?.arena;if(!arena||arena.entities.some(entity=>entity.id===player.id))return;
+ const now=performance.now(),angle=Math.random()*Math.PI*2,distance=Math.random()*220;
+ arena.entities.push({id:player.id,name:player.gameName,emoji:player.avatar,word:nextArenaWord(""),x:ARENA_WORLD.w/2+Math.cos(angle)*distance,y:ARENA_WORLD.h/2+Math.sin(angle)*distance,angle:Math.random()*Math.PI*2,speed:34,score:0,isBot:false,connected:true,turnAt:now+1200,nextBotHit:Infinity});
+ player.arenaInput="";
+ player.scores["3"]=0;
+ player.stats["3"]={hits:0,streak:0,bestStreak:0,errors:0,chars:0,accuracy:100,wpm:0,submitted:false};
+ player.total=Object.values(player.scores).reduce((sum,score)=>sum+score,0);
+}
+function emitArenaState(room){
+ const arena=room.game?.arena;if(arena)io.to(room.code).emit("arena:state",serializeArena(arena));
+}
+function updateArena(room){
+ const game=room.game,arena=game?.arena;if(!game?.active||!arena)return;
+ const now=performance.now();if(now<arena.preciseStartsAt)return;
+ const dt=Math.min(50,now-arena.lastTickAt)/1000;arena.lastTickAt=now;
+ for(const entity of arena.entities){
+  if(!entity.isBot&&!entity.connected)continue;
+  if(now>=entity.turnAt){entity.angle+=(Math.random()-.5)*(entity.isBot?1.8:1.25);entity.turnAt=now+(entity.isBot?900+Math.random()*2600:1100+Math.random()*2200);}
+  entity.x+=Math.cos(entity.angle)*entity.speed*dt;entity.y+=Math.sin(entity.angle)*entity.speed*dt;
+  if(entity.x<50||entity.x>ARENA_WORLD.w-50)entity.angle=Math.PI-entity.angle;
+  if(entity.y<50||entity.y>ARENA_WORLD.h-50)entity.angle=-entity.angle;
+  entity.x=clamp(entity.x,50,ARENA_WORLD.w-50);entity.y=clamp(entity.y,50,ARENA_WORLD.h-50);
+  if(entity.isBot&&now>=entity.nextBotHit){entity.score++;entity.word=nextArenaWord(entity.word);entity.nextBotHit=now+3500+Math.random()*6500;entity.flashUntil=Date.now()+260;}
+ }
+ if(now-arena.lastBroadcastAt>=100){arena.lastBroadcastAt=now;emitArenaState(room);}
+}
+function arenaTargetVisible(arena,playerId,target){
+ const player=arena.entities.find(entity=>entity.id===playerId&&entity.connected);
+ return !!player&&target.id!==playerId&&target.connected&&Math.hypot(target.x-player.x,target.y-player.y)<=ARENA_VIEW_RADIUS;
+}
+function handleArenaKey(socket,room,player,key){
+ const game=room.game,arena=game?.arena;if(!game?.active||game.kind!=="arena"||Date.now()<game.startsAt||Date.now()>=game.endsAt)return;
+ const respond=(feedback,hit=null)=>socket.emit("arena:input-result",{draft:player.arenaInput||"",stats:player.stats["3"],feedback,hit});
+ if(key==="Backspace"){
+  player.arenaInput=(player.arenaInput||"").slice(0,-1);respond("Backspace");return;
+ }
+ const character=String(key||"").toLowerCase();if(!/^[a-z]$/.test(character))return;
+ const stats=player.stats["3"]||{hits:0,streak:0,bestStreak:0,errors:0,chars:0,accuracy:100,wpm:0,submitted:false};
+ stats.chars++;
+ player.arenaInput=(player.arenaInput||"")+character;
+ const visible=arena.entities.filter(entity=>arenaTargetVisible(arena,player.id,entity));
+ const target=visible.find(entity=>entity.word.toLowerCase()===player.arenaInput);
+ const prefix=target||visible.some(entity=>entity.word.toLowerCase().startsWith(player.arenaInput));
+ const elapsedMinutes=Math.max((Date.now()-game.startsAt)/60000,1/60);
+ stats.accuracy=stats.chars?Math.round(Math.max(0,stats.chars-stats.errors)/stats.chars*100):100;
+ stats.wpm=Math.round(stats.chars/5/elapsedMinutes);
+ if(target){
+  const award=10+Math.min(stats.streak+1,10)*2;
+  stats.hits++;stats.streak++;stats.bestStreak=Math.max(stats.bestStreak,stats.streak);
+  player.arenaInput="";target.word=nextArenaWord(target.word);target.flashUntil=Date.now()+260;
+  submitIndividual(room,player,3,(player.scores["3"]||0)+award,stats);
+  const entity=arena.entities.find(candidate=>candidate.id===player.id);if(entity)entity.score=player.scores["3"];
+  const hit={attackerId:player.id,targetId:target.id,targetName:target.name,award,streak:stats.streak};
+  io.to(room.code).emit("arena:hit",hit);
+  socket.emit("arena:input-result",{draft:"",stats,feedback:`Clean hit · +${award} points`,hit});
+  emitRoom(room);emitArenaState(room);return;
+ }
+ if(!prefix){stats.errors++;stats.streak=0;stats.accuracy=Math.round(Math.max(0,stats.chars-stats.errors)/stats.chars*100);player.arenaInput="";}
+ player.stats["3"]=stats;
+ respond(prefix?"Matching a nearby rival…":"Miss! Your input was cleared. Find another visible rival word.");
 }
 function computeStats(text,target,elapsedSeconds){
  const typed=String(text??"").slice(0,Math.max(target.length,1));
@@ -122,84 +212,11 @@ function computeStats(text,target,elapsedSeconds){
  const score=Math.round(clamp(wpm,0,200)*(0.7+0.3*accuracy/100));
  return {wpm,rawWpm,accuracy,correctChars,typedChars:typed.length,errors,score};
 }
-function makeLetterRushTargets(duration){
- const durationMs=duration*1000,targets=[];
- let spawnAt=0,index=0;
- while(spawnAt<durationMs){
-   const pace=spawnAt/durationMs;
-   const travelMs=Math.round(10000-pace*4000);
-   targets.push({id:`letter-${index}`,text:LETTER_RUSH_CHARACTERS[randomInt(LETTER_RUSH_CHARACTERS.length)],spawnAt,travelMs});
-   spawnAt+=Math.round(1800-pace*450);
-   index++;
- }
- return targets;
-}
-function letterRushStats(p){
- const stats=p.stats["3"]||{hits:0,misses:0,wrong:0,streak:0,bestStreak:0};
- return {...stats};
-}
-function advanceLetterRushPlayer(p,targets){
- p.letterRushNextIndex??=0;
- while(p.letterRushNextIndex<targets.length){
-  const target=targets[p.letterRushNextIndex];
-  if(!p.hitLetterIds?.has(target.id)&&!p.missedLetterIds?.has(target.id))break;
-  p.letterRushNextIndex++;
- }
-}
-function publishLetterRushScore(room,p,scoreDelta,stats=letterRushStats(p),broadcast=true){
- const score=Math.max(0,(p.scores["3"]||0)+scoreDelta);
- submitIndividual(room,p,3,score,stats);
- if(broadcast)io.to(room.code).emit("player:score-update",{playerId:p.id,score:p.scores["3"],total:p.total,stats});
-}
-function expireLetterRushTargets(room,now=Date.now()){
- const game=room.game,missedByPlayer=new Map();
- const players=approvedPlayers(room);
- for(let index=0;index<game.targets.length;index++){
-   const target=game.targets[index];
-   const expiry=game.startsAt+target.spawnAt+target.travelMs;
-   if(expiry>now||expiry>=game.endsAt||game.expiredTargets.has(target.id))continue;
-   game.expiredTargets.add(target.id);
-   for(const p of players){
-     p.missedLetterIds=p.missedLetterIds||new Set();
-     p.hitLetterIds=p.hitLetterIds||new Set();
-     p.letterRushNextIndex??=0;
-     if(index<p.letterRushNextIndex||p.hitLetterIds.has(target.id)||p.missedLetterIds.has(target.id))continue;
-     p.missedLetterIds.add(target.id);
-     const misses=missedByPlayer.get(p.id)||{player:p,count:0};
-     misses.count++;
-     missedByPlayer.set(p.id,misses);
-   }
- }
- for(const {player,count} of missedByPlayer.values()){
-   const stats=letterRushStats(player);
-   stats.misses+=count;
-   stats.streak=0;
-   publishLetterRushScore(room,player,-3*count,stats,false);
- }
- for(const p of players)advanceLetterRushPlayer(p,game.targets);
- if(missedByPlayer.size)emitRoom(room);
-}
-function scheduleLetterRushExpiry(room){
- if(!room.game?.active||room.game.kind!=="letters")return;
- if(room.letterTimer){clearTimeout(room.letterTimer);room.letterTimer=null;}
- const next=room.game.targets
-   .filter(target=>!room.game.expiredTargets.has(target.id))
-   .map(target=>room.game.startsAt+target.spawnAt+target.travelMs)
-   .filter(expiry=>expiry>Date.now()&&expiry<room.game.endsAt)
-   .sort((a,b)=>a-b)[0];
- if(!next)return;
- room.letterTimer=setTimeout(()=>{
-   room.letterTimer=null;
-   if(!room.game?.active||room.game.kind!=="letters")return;
-   expireLetterRushTargets(room);
-   scheduleLetterRushExpiry(room);
- },Math.max(0,next-Date.now()));
-}
 function submitIndividual(room,p,round,score,stats){
  const key=roundKey(round);
- p.scores[key]=Math.max(0,Math.round(score));
+ p.scores[key]=Math.max(0,round===1?Number(score.toFixed(9)):Math.round(score));
  p.stats[key]=stats||p.stats[key]||null;
- p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);
+ p.total=Number(Object.values(p.scores).reduce((a,b)=>a+b,0).toFixed(9));
 }
 function scoreTeamRelay(room){
  const teams=Object.values(room.game?.relay||{}).filter(team=>team.finishedAt!==null).sort((a,b)=>a.elapsedMs-b.elapsedMs||a.groupId-b.groupId);
@@ -207,18 +224,18 @@ function scoreTeamRelay(room){
  const fastestTime=teams[0].elapsedMs;
  teams.forEach((team,index)=>{
   team.place=index>0&&team.elapsedMs===teams[index-1].elapsedMs?teams[index-1].place:index+1;
-  team.score=Math.max(1,Math.round(50*fastestTime/team.elapsedMs));
+  team.score=Math.max(1,Number((50*fastestTime/team.elapsedMs).toFixed(9)));
   for(const leg of team.legs){
    const player=room.players.get(leg.playerId);
    if(!player)continue;
    const stats=player.stats["1"]||{};
    player.scores["1"]=team.score;
    player.stats["1"]={...stats,teamScore:team.score,teamPlace:team.place,teamElapsedMs:team.elapsedMs,teamSize:team.legs.length,submitted:true};
-   player.total=Object.values(player.scores).reduce((sum,score)=>sum+score,0);
+   player.total=Number(Object.values(player.scores).reduce((sum,score)=>sum+score,0).toFixed(9));
   }
  });
 }
-function completeTeamRelayLeg(room,player,team,leg,now){
+function completeTeamRelayLeg(room,player,team,leg,now,preciseNow){
  const stats=computeStats(leg.text,leg.text,Math.max(1,(now-leg.startedAt)/1000));
  leg.progress=1;
  leg.completedAt=now;
@@ -227,11 +244,12 @@ function completeTeamRelayLeg(room,player,team,leg,now){
  player.stats["1"]={...stats,relayLeg:team.currentLeg+1,relayLegs:team.legs.length,submitted:true};
  if(team.currentLeg===team.legs.length-1){
   team.finishedAt=now;
-  team.elapsedMs=now-team.startedAt;
+  team.elapsedMs=preciseNow-team.preciseStartedAt;
   scoreTeamRelay(room);
  }else{
   team.currentLeg++;
   team.legs[team.currentLeg].startedAt=now;
+  team.legs[team.currentLeg].preciseStartedAt=preciseNow;
  }
  emitRoom(room);
  if(Object.values(room.game.relay).every(relay=>relay.finishedAt!==null))endGame(room);
@@ -255,10 +273,13 @@ function finalizeUnfinishedTeamRelay(room){
 function endGame(room){
  if(!room.game?.active)return;
  for(const timer of room.game.readyTimers||[])clearTimeout(timer);
+ if(room.game.arenaTimer){clearInterval(room.game.arenaTimer);room.game.arenaTimer=null;}
  const round=room.game.round,key=roundKey(round);
  if(room.game.kind==="team"){
    finalizeUnfinishedTeamRelay(room);
- }else if(room.game.kind!=="letters"){
+ }else if(room.game.kind==="arena"){
+   for(const p of approvedPlayers(room)){p.stats["3"]={...(p.stats["3"]||{}),submitted:true};p.submittedRounds.add("3");}
+ }else{
    for(const p of approvedPlayers(room)){
      if(round===4&&!p.qualified)continue;
      p.submittedRounds=p.submittedRounds||new Set();
@@ -280,7 +301,6 @@ function endGame(room){
    }
  }
  room.game.active=false;
- if(room.letterTimer){clearTimeout(room.letterTimer);room.letterTimer=null;}
 
  room.status="round-finished";
  emitRoom(room);
@@ -295,12 +315,15 @@ function startGame(room,round){
    for(const p of approved){p.roundSubmissions["1"]=null;delete p.scores["1"];delete p.stats["1"];p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
  }
  else if(round===2){kind="code";duration=room.settings.codeSeconds;text=PASSAGES.code;}
- else if(round===3){kind="letters";duration=room.settings.wordfallSeconds;targets=makeLetterRushTargets(duration);}
+ else if(round===3){kind="arena";duration=room.settings.arenaSeconds;}
  else {kind="final";duration=room.settings.finalSeconds;text=PASSAGES.final;}
  const startsAt=Date.now()+3000;
  room.round=round;room.status="playing";room.finishers=[];
- room.game={active:true,kind,round,duration,text,targets,expiredTargets:new Set(),startsAt,endsAt:startsAt+duration*1000,qualifiers:round===4?approved.filter(p=>p.qualified).map(p=>p.id):[]};
- if(round===1)room.game.relay=createTeamRelay(room,startsAt);
+ room.game={active:true,kind,round,duration,text,targets,startsAt,endsAt:startsAt+duration*1000,qualifiers:round===4?approved.filter(p=>p.qualified).map(p=>p.id):[],arena:null,arenaTimer:null};
+ if(round===1){
+   const preciseStartsAt=performance.now()+(startsAt-Date.now());
+   room.game.relay=createTeamRelay(room,startsAt,preciseStartsAt);
+ }
  room.game.readyTimers=[];
  for(const p of approved){
    p.roundSubmissions=p.roundSubmissions||{};
@@ -311,18 +334,18 @@ function startGame(room,round){
    if(round===4 && !p.qualified)continue;
    p.finalProgress=round===4?0:p.finalProgress;
    p.finishOrder=null;
-   if(round===3){p.hitLetterIds=new Set();p.missedLetterIds=new Set();p.letterRushNextIndex=0;p.scores["3"]=0;p.stats["3"]={hits:0,misses:0,wrong:0,streak:0,bestStreak:0};p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
+   if(round===3){p.arenaInput="";p.scores["3"]=0;p.stats["3"]={hits:0,streak:0,bestStreak:0,errors:0,chars:0,accuracy:100,wpm:0,submitted:false};p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
  }
+ if(round===3){room.game.arena=createArena(room,startsAt);room.game.arenaTimer=setInterval(()=>updateArena(room),50);}
  emitRoom(room);
- io.to(room.code).emit("game:countdown",{round,kind,duration,startsAt,endsAt:room.game.endsAt,text,targets,qualifiers:room.game.qualifiers,relay:serializeRelay(room.game),serverNow:Date.now()});
+ io.to(room.code).emit("game:countdown",{round,kind,duration,startsAt,endsAt:room.game.endsAt,text,targets,qualifiers:room.game.qualifiers,relay:serializeRelay(room.game),arena:serializeArena(room.game.arena),serverNow:Date.now()});
  scheduleReadyCountdown(room);
- if(round===3)scheduleLetterRushExpiry(room);
  room.timer=setTimeout(()=>{const current=getRoom(room.code);if(current?.game?.round===round)endGame(current)},Math.max(0,room.game.endsAt-Date.now()));
  return {ok:true};
 }
 io.on("connection",socket=>{
  socket.on("host:create",({hostName}={},ack=()=>{})=>{
-   const code=newCode(),room={code,hostId:socket.id,hostToken:randomUUID(),hostName:String(hostName||"Cognex Host").slice(0,60),status:"lobby",round:0,players:new Map(),groups:[],game:null,finishers:[],settings:{maxPlayers:100,teamSeconds:180,codeSeconds:60,wordfallSeconds:30,finalSeconds:60,groupSize:3}};
+   const code=newCode(),room={code,hostId:socket.id,hostToken:randomUUID(),hostName:String(hostName||"Cognex Host").slice(0,60),status:"lobby",round:0,players:new Map(),groups:[],game:null,finishers:[],settings:{maxPlayers:100,teamSeconds:180,codeSeconds:60,arenaSeconds:180,finalSeconds:60,groupSize:3}};
    rooms.set(code,room);socket.join(code);ack({ok:true,code,hostToken:room.hostToken,room:serialize(room,true)});emitRoom(room);
  });
  socket.on("host:reconnect",({code,hostToken}={},ack=()=>{})=>{
@@ -333,7 +356,7 @@ io.on("connection",socket=>{
    const room=getRoom(code);if(!room)return ack({ok:false,error:"Arena not found; it may already have been deleted."});
    if(room.hostId!==socket.id)return ack({ok:false,error:"Only the current host can delete this arena."});
    if(room.timer)clearTimeout(room.timer);
-   if(room.letterTimer)clearTimeout(room.letterTimer);
+   if(room.game?.arenaTimer)clearInterval(room.game.arenaTimer);
    for(const timer of room.game?.readyTimers||[])clearTimeout(timer);
    io.to(room.code).emit("room:closed");
    for(const player of room.players.values())io.sockets.sockets.get(player.id)?.leave(room.code);
@@ -367,12 +390,14 @@ io.on("connection",socket=>{
      for(const team of Object.values(room.game?.relay||{})){
        for(const leg of team.legs)if(leg.playerId===previousId)leg.playerId=socket.id;
      }
+     for(const entity of room.game?.arena?.entities||[])if(entity.id===previousId)entity.id=socket.id;
      io.sockets.sockets.get(previousId)?.disconnect(true);
    }
    p.connected=true;
+   const arenaEntity=room.game?.arena?.entities.find(entity=>entity.id===p.id);if(arenaEntity)arenaEntity.connected=true;
    socket.join(room.code);
    const game=room.game,key=game?roundKey(game.round):null;
-   ack({ok:true,roomCode:room.code,playerId:p.id,approved:p.approved,room:serialize(room),serverNow:Date.now(),player:{draft:key?(p.typingDrafts?.[key]||""):"",hitLetterIds:[...(p.hitLetterIds||[])],submitted:!!(key&&p.submittedRounds?.has(key))}});
+   ack({ok:true,roomCode:room.code,playerId:p.id,approved:p.approved,room:serialize(room),serverNow:Date.now(),player:{draft:key?(p.typingDrafts?.[key]||""):"",arenaInput:p.arenaInput||"",submitted:!!(key&&p.submittedRounds?.has(key))}});
    sendReadyCountdown(socket,room);
    emitRoom(room);
  });
@@ -393,14 +418,7 @@ io.on("connection",socket=>{
          p.roundSubmissions[key]=null;
          p.submittedRounds=new Set();
          p.typingDrafts={[key]:""};
-         if(room.game.kind==="letters"){
-           p.hitLetterIds=new Set();
-           p.missedLetterIds=new Set();
-           p.letterRushNextIndex=room.game.targets.findIndex(target=>room.game.startsAt+target.spawnAt+target.travelMs>Date.now());
-           if(p.letterRushNextIndex<0)p.letterRushNextIndex=room.game.targets.length;
-           p.scores["3"]=0;
-           p.stats["3"]={hits:0,misses:0,wrong:0,streak:0,bestStreak:0};
-         }
+       if(room.game.kind==="arena")addArenaPlayer(room,p);
          if(room.game.round===4){
            p.finalProgress=0;
            p.finishOrder=null;
@@ -414,7 +432,8 @@ io.on("connection",socket=>{
  });
  socket.on("host:settings",({code,settings}={})=>{
    const room=getRoom(code);if(!room||room.hostId!==socket.id)return;
-   for(const key of ["teamSeconds","codeSeconds","wordfallSeconds","finalSeconds"]){const n=Number(settings?.[key]);if(Number.isInteger(n)&&n>=15&&n<=180)room.settings[key]=n;}
+   for(const key of ["teamSeconds","codeSeconds","finalSeconds"]){const n=Number(settings?.[key]);if(Number.isInteger(n)&&n>=15&&n<=180)room.settings[key]=n;}
+   const arenaSeconds=Number(settings?.arenaSeconds);if(Number.isInteger(arenaSeconds)&&arenaSeconds>=60&&arenaSeconds<=600)room.settings.arenaSeconds=arenaSeconds;
    const size=Number(settings?.groupSize);if(Number.isInteger(size)&&size>=2&&size<=8)room.settings.groupSize=size;
    emitRoom(room);
  });
@@ -490,7 +509,7 @@ io.on("connection",socket=>{
      if(Math.floor(leg.progress*10)>Math.floor(previousProgress*10)||next===leg.text){
        io.to(room.code).emit("relay:progress",{groupId:team.groupId,playerId:p.id,legIndex:team.currentLeg,progress:leg.progress});
      }
-     if(next===leg.text)completeTeamRelayLeg(room,p,team,leg,Date.now());
+     if(next===leg.text)completeTeamRelayLeg(room,p,team,leg,Date.now(),performance.now());
      return;
    }
    if(next.length>game.text.length||!isAllowedTypingEdit(previous,next,game.kind==="code"))return;
@@ -505,38 +524,13 @@ io.on("connection",socket=>{
    const stats=computeStats(typed,room.game.text,gameElapsed(room));
    io.to(room.code).emit("final:progress",{playerId:p.id,progress:p.finalProgress,gameName:p.gameName,stats});
  });
- socket.on("player:submit-letter",({code,character,round}={})=>{
-   const room=getRoom(code),p=room?.players.get(socket.id),game=room?.game;
-   if(!room||!p||!p.approved||!game?.active||game.kind!=="letters"||Number(round)!==3)return;
-   const now=Date.now();if(now<game.startsAt||now>=game.endsAt)return;
-   expireLetterRushTargets(room,now);
-   scheduleLetterRushExpiry(room);
-   const typed=String(character??"").toUpperCase().slice(0,1);
-   if(!/^[A-Z0-9]$/.test(typed))return;
-   p.hitLetterIds=p.hitLetterIds||new Set();
-   p.missedLetterIds=p.missedLetterIds||new Set();
-   advanceLetterRushPlayer(p,game.targets);
-   const target=game.targets[p.letterRushNextIndex];
-   if(!target||game.expiredTargets.has(target.id)||now<game.startsAt+target.spawnAt||now>=game.startsAt+target.spawnAt+target.travelMs)return;
-   const stats=letterRushStats(p);
-   if(target.text===typed){
-     p.hitLetterIds.add(target.id);
-     p.letterRushNextIndex++;
-     advanceLetterRushPlayer(p,game.targets);
-     stats.hits++;
-     stats.streak++;
-     stats.bestStreak=Math.max(stats.bestStreak,stats.streak);
-     const bonus=stats.streak%10===0?5:0;
-     publishLetterRushScore(room,p,2+bonus,stats);
-     io.to(p.id).emit("letterrush:hit",{letterId:target.id});
-   }else{
-     stats.wrong++;
-     stats.streak=0;
-     publishLetterRushScore(room,p,-3,stats);
-   }
+ socket.on("player:arena-key",({code,round,key}={})=>{
+   const room=getRoom(code),player=room?.players.get(socket.id);
+   if(!room||!player?.approved||Number(round)!==3)return;
+   handleArenaKey(socket,room,player,key);
  });
  socket.on("disconnect",()=>{
-   const found=findPlayer(socket.id);if(found){found.player.connected=false;emitRoom(found.room)}
+   const found=findPlayer(socket.id);if(found){found.player.connected=false;const entity=found.room.game?.arena?.entities.find(item=>item.id===socket.id);if(entity)entity.connected=false;emitRoom(found.room);emitArenaState(found.room)}
    for(const room of rooms.values())if(room.hostId===socket.id)io.to(room.code).emit("host:disconnected");
  });
 });
