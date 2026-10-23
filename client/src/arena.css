@@ -5,7 +5,8 @@
 .arena-center-mark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#b74442;font:900 clamp(40px,9vw,88px) 'Barlow Condensed';letter-spacing:-5px;opacity:.075;text-align:center;pointer-events:none}
 .arena-center-mark span{display:block;font:9px 'DM Mono';letter-spacing:4px}
 .arena-radius-ring{position:absolute;inset:12%;border:1px dashed #d5a24921;border-radius:50%;pointer-events:none}
-.arena-fighter,.arena-own{position:absolute;z-index:2;display:flex;align-items:center;flex-direction:column;gap:3px;transform:translate(-50%,-50%);transition:left .12s linear,top .12s linear;pointer-events:none;white-space:nowrap}
+.arena-fighter,.arena-own{position:absolute;z-index:2;display:flex;align-items:center;flex-direction:column;gap:3px;transform:translate(-50%,-50%);pointer-events:none;white-space:nowrap}
+.arena-fighter{transition:transform .12s linear;will-change:transform}
 .arena-word{padding:5px 8px;border:1px solid #914648;border-radius:5px;background:#28171cf2;color:#ffe6d0;font:600 11px 'DM Mono';box-shadow:0 4px 14px #0009,0 0 14px #e64a3520}
 .arena-bot .arena-word{border-color:#426b61;background:#122520f2;color:#b5f0d4}
 .arena-avatar{display:grid;width:39px;height:39px;place-items:center;border:2px solid #a44448;border-radius:13px;background:linear-gradient(145deg,#282b36,#151820);font-size:23px;box-shadow:0 5px 16px #0009}
