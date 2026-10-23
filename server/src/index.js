@@ -107,6 +107,14 @@ function letterRushStats(p){
  const stats=p.stats["3"]||{hits:0,misses:0,wrong:0,streak:0,bestStreak:0};
  return {...stats};
 }
+function advanceLetterRushPlayer(p,targets){
+ p.letterRushNextIndex??=0;
+ while(p.letterRushNextIndex<targets.length){
+  const target=targets[p.letterRushNextIndex];
+  if(!p.hitLetterIds?.has(target.id)&&!p.missedLetterIds?.has(target.id))break;
+  p.letterRushNextIndex++;
+ }
+}
 function publishLetterRushScore(room,p,scoreDelta,stats=letterRushStats(p),broadcast=true){
  const score=Math.max(0,(p.scores["3"]||0)+scoreDelta);
  submitIndividual(room,p,3,score,stats);
@@ -114,12 +122,18 @@ function publishLetterRushScore(room,p,scoreDelta,stats=letterRushStats(p),broad
 }
 function expireLetterRushTargets(room,now=Date.now()){
  const game=room.game,missedByPlayer=new Map();
- for(const target of game.targets){
+ const players=approvedPlayers(room);
+ for(let index=0;index<game.targets.length;index++){
+   const target=game.targets[index];
    const expiry=game.startsAt+target.spawnAt+target.travelMs;
    if(expiry>now||expiry>=game.endsAt||game.expiredTargets.has(target.id))continue;
    game.expiredTargets.add(target.id);
-   for(const p of approvedPlayers(room)){
-     if(p.hitLetterIds.has(target.id))continue;
+   for(const p of players){
+     p.missedLetterIds=p.missedLetterIds||new Set();
+     p.hitLetterIds=p.hitLetterIds||new Set();
+     p.letterRushNextIndex??=0;
+     if(index<p.letterRushNextIndex||p.hitLetterIds.has(target.id)||p.missedLetterIds.has(target.id))continue;
+     p.missedLetterIds.add(target.id);
      const misses=missedByPlayer.get(p.id)||{player:p,count:0};
      misses.count++;
      missedByPlayer.set(p.id,misses);
@@ -131,6 +145,7 @@ function expireLetterRushTargets(room,now=Date.now()){
    stats.streak=0;
    publishLetterRushScore(room,player,-3*count,stats,false);
  }
+ for(const p of players)advanceLetterRushPlayer(p,game.targets);
  if(missedByPlayer.size)emitRoom(room);
 }
 function scheduleLetterRushExpiry(room){
@@ -231,7 +246,7 @@ function startGame(room,round){
    if(round===4 && !p.qualified)continue;
    p.finalProgress=round===4?0:p.finalProgress;
    p.finishOrder=null;
-   if(round===3){p.hitLetterIds=new Set();p.scores["3"]=0;p.stats["3"]={hits:0,misses:0,wrong:0,streak:0,bestStreak:0};p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
+   if(round===3){p.hitLetterIds=new Set();p.missedLetterIds=new Set();p.letterRushNextIndex=0;p.scores["3"]=0;p.stats["3"]={hits:0,misses:0,wrong:0,streak:0,bestStreak:0};p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
  }
  emitRoom(room);
  io.to(room.code).emit("game:countdown",{round,kind,duration,startsAt,endsAt:room.game.endsAt,text,targets,qualifiers:room.game.qualifiers,serverNow:Date.now()});
@@ -311,6 +326,9 @@ io.on("connection",socket=>{
          p.typingDrafts={[key]:""};
          if(room.game.kind==="letters"){
            p.hitLetterIds=new Set();
+           p.missedLetterIds=new Set();
+           p.letterRushNextIndex=room.game.targets.findIndex(target=>room.game.startsAt+target.spawnAt+target.travelMs>Date.now());
+           if(p.letterRushNextIndex<0)p.letterRushNextIndex=room.game.targets.length;
            p.scores["3"]=0;
            p.stats["3"]={hits:0,misses:0,wrong:0,streak:0,bestStreak:0};
          }
@@ -407,11 +425,16 @@ io.on("connection",socket=>{
    scheduleLetterRushExpiry(room);
    const typed=String(character??"").toUpperCase().slice(0,1);
    if(!/^[A-Z0-9]$/.test(typed))return;
-   const target=game.targets.find(item=>!game.expiredTargets.has(item.id)&&!p.hitLetterIds.has(item.id)&&now>=game.startsAt+item.spawnAt&&now<game.startsAt+item.spawnAt+item.travelMs);
-   if(!target)return;
+   p.hitLetterIds=p.hitLetterIds||new Set();
+   p.missedLetterIds=p.missedLetterIds||new Set();
+   advanceLetterRushPlayer(p,game.targets);
+   const target=game.targets[p.letterRushNextIndex];
+   if(!target||game.expiredTargets.has(target.id)||now<game.startsAt+target.spawnAt||now>=game.startsAt+target.spawnAt+target.travelMs)return;
    const stats=letterRushStats(p);
    if(target.text===typed){
      p.hitLetterIds.add(target.id);
+     p.letterRushNextIndex++;
+     advanceLetterRushPlayer(p,game.targets);
      stats.hits++;
      stats.streak++;
      stats.bestStreak=Math.max(stats.bestStreak,stats.streak);
