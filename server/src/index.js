@@ -19,7 +19,7 @@ const io=new Server(server,{cors:{origin:corsOrigin},allowRequest:(req,callback)
 
 const rooms=new Map();
 const PASSAGES={
- team:"Practice makes progress when patience meets purpose. Focus on accuracy, keep a steady rhythm, and let every keystroke count. Stay calm, trust your training, and finish strong. A clear mind finds its pace, a steady hand avoids mistakes, and every careful word brings your squad closer to victory. Breathe, concentrate, and keep moving forward until the final moment.",
+ team:"Stay sharp. Type fast. Pass it on. Win big. Focus up. Finish well. Trust your team. Win now.",
  final:"Extraordinary perseverance transforms difficult challenges into memorable achievements. Precision, concentration, consistency, and calm decision making separate a good attempt from a great performance. Every deliberate keystroke demonstrates discipline, resilience, and the ability to maintain accuracy under pressure.",
  code:`#include <stdio.h>\n\nint main(void) {\n    int number;\n    printf("Enter a number: ");\n    scanf("%d", &number);\n\n    if (number % 2 == 0) {\n        printf("Even number\\n");\n    } else {\n        printf("Odd number\\n");\n    }\n    return 0;\n}`
 };
@@ -31,9 +31,12 @@ function approvedPlayers(room){return [...room.players.values()].filter(p=>p.app
 function rankPlayers(room){return approvedPlayers(room).sort((a,b)=>b.total-a.total || a.joinedAt-b.joinedAt)}
 function serialize(room,includeRequests=false){
  const players=[...room.players.values()].filter(p=>includeRequests||p.approved).map(p=>({id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club,approved:p.approved,group:p.group,scores:p.scores,total:p.total,connected:p.connected,stats:p.stats,qualified:p.qualified,finalProgress:p.finalProgress,finishOrder:p.finishOrder}));
- const state={code:room.code,status:room.status,round:room.round,settings:room.settings,players,groups:room.groups,game:room.game?{active:room.game.active,kind:room.game.kind,round:room.game.round,duration:room.game.duration,startsAt:room.game.startsAt,endsAt:room.game.endsAt,text:room.game.text,targets:room.game.targets,qualifiers:room.game.qualifiers}:null,finishers:room.finishers};
+ const state={code:room.code,status:room.status,round:room.round,settings:room.settings,players,groups:room.groups,game:room.game?{active:room.game.active,kind:room.game.kind,round:room.game.round,duration:room.game.duration,startsAt:room.game.startsAt,endsAt:room.game.endsAt,text:room.game.text,targets:room.game.targets,qualifiers:room.game.qualifiers,relay:serializeRelay(room.game)}:null,finishers:room.finishers};
  if(includeRequests)state.requests=[...room.players.values()].filter(p=>!p.approved).map(p=>({id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club}));
  return state;
+}
+function serializeRelay(game){
+ return game?.relay?Object.values(game.relay).map(team=>({...team,legs:team.legs.map(leg=>({...leg}))})):null;
 }
 function emitRoom(room){
  io.to(room.code).emit("room:update",serialize(room));
@@ -68,21 +71,45 @@ function scheduleReadyCountdown(room){
 function sendCurrentGame(socket,room){
  const game=room.game;
  if(!socket||!game?.active||Date.now()>=game.endsAt)return;
- socket.emit("game:countdown",{round:game.round,kind:game.kind,duration:game.duration,startsAt:game.startsAt,endsAt:game.endsAt,text:game.text,targets:game.targets,qualifiers:game.qualifiers,serverNow:Date.now()});
+ socket.emit("game:countdown",{round:game.round,kind:game.kind,duration:game.duration,startsAt:game.startsAt,endsAt:game.endsAt,text:game.text,targets:game.targets,qualifiers:game.qualifiers,relay:serializeRelay(game),serverNow:Date.now()});
  sendReadyCountdown(socket,room);
 }
 function findPlayer(socketId){for(const room of rooms.values()){const p=room.players.get(socketId);if(p)return{room,player:p}}return null}
 function getRoom(code){return rooms.get(String(code||"").trim())}
 function clamp(n,min,max){return Math.max(min,Math.min(max,n))}
-function isAllowedTypingEdit(previous,next){
+function isAllowedTypingEdit(previous,next,allowIndent=false){
  let prefix=0;
  while(prefix<previous.length&&prefix<next.length&&previous[prefix]===next[prefix])prefix++;
  let suffix=0;
  while(suffix<previous.length-prefix&&suffix<next.length-prefix&&previous[previous.length-1-suffix]===next[next.length-1-suffix])suffix++;
  const removed=previous.length-prefix-suffix,added=next.length-prefix-suffix;
- return removed===1&&added===0||removed===0&&(added===1||added===4&&next.slice(prefix,prefix+added)==="    ");
+ return removed===1&&added===0||removed===0&&(added===1||allowIndent&&added===4&&next.slice(prefix,prefix+added)==="    ");
 }
 function gameElapsed(room){return clamp((Date.now()-room.game.startsAt)/1000,1,room.game.duration)}
+function splitTeamRelayPassage(text,memberCount){
+ const sentences=text.match(/[^.!?]+[.!?]+/g)||[text];
+ const legs=[];
+ let sentenceIndex=0;
+ for(let legIndex=0;legIndex<memberCount;legIndex++){
+  const legsLeft=memberCount-legIndex,sentencesLeft=sentences.length-sentenceIndex;
+  const sentencesForLeg=legIndex===memberCount-1?sentencesLeft:Math.max(1,Math.round(sentencesLeft/legsLeft));
+  const selected=sentences.slice(sentenceIndex,sentenceIndex+sentencesForLeg);
+  const legText=selected.join("").trim();
+  legs.push(legText);
+  sentenceIndex+=sentencesForLeg;
+ }
+ return legs;
+}
+function createTeamRelay(room,startsAt){
+ const relay={};
+ for(const group of room.groups){
+  const members=group.playerIds.map(id=>room.players.get(id)).filter(player=>player?.approved);
+  if(!members.length)continue;
+  const segments=splitTeamRelayPassage(PASSAGES.team,members.length);
+  relay[group.id]={groupId:group.id,currentLeg:0,startedAt:startsAt,finishedAt:null,elapsedMs:null,score:0,place:null,legs:members.map((player,index)=>({playerId:player.id,text:segments[index],progress:0,startedAt:index===0?startsAt:null,completedAt:null}))};
+ }
+ return relay;
+}
 function computeStats(text,target,elapsedSeconds){
  const typed=String(text??"").slice(0,Math.max(target.length,1));
  let correctChars=0;
@@ -174,31 +201,64 @@ function submitIndividual(room,p,round,score,stats){
  p.stats[key]=stats||p.stats[key]||null;
  p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);
 }
-function finishTeamRound(room){
- if(room.round!==1) return;
- const groups=room.groups||[];
- for(const g of groups){
-   if(room.teamScoredGroups.has(g.id))continue;
-   const members=approvedPlayers(room).filter(p=>p.group===g.id);
-   if(!members.length)continue;
-   const submitted=members.filter(p=>p.roundSubmissions?.["1"]);
-   if(!submitted.length)continue;
-   if(submitted.length!==members.length&&room.game?.active)continue;
-   const avg=Math.round(submitted.reduce((s,p)=>s+p.roundSubmissions["1"].score,0)/members.length);
-   for(const p of members){
-     p.scores["1"]=avg;
-     p.stats["1"]={...(p.roundSubmissions?.["1"]?.stats||{}),teamAverage:avg,teamSize:members.length,submitted:!!p.roundSubmissions?.["1"]};
-     p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);
-   }
-   room.teamScoredGroups.add(g.id);
+function scoreTeamRelay(room){
+ const teams=Object.values(room.game?.relay||{}).filter(team=>team.finishedAt!==null).sort((a,b)=>a.elapsedMs-b.elapsedMs||a.groupId-b.groupId);
+ if(!teams.length)return;
+ const fastestTime=teams[0].elapsedMs;
+ teams.forEach((team,index)=>{
+  team.place=index>0&&team.elapsedMs===teams[index-1].elapsedMs?teams[index-1].place:index+1;
+  team.score=Math.max(1,Math.round(50*fastestTime/team.elapsedMs));
+  for(const leg of team.legs){
+   const player=room.players.get(leg.playerId);
+   if(!player)continue;
+   const stats=player.stats["1"]||{};
+   player.scores["1"]=team.score;
+   player.stats["1"]={...stats,teamScore:team.score,teamPlace:team.place,teamElapsedMs:team.elapsedMs,teamSize:team.legs.length,submitted:true};
+   player.total=Object.values(player.scores).reduce((sum,score)=>sum+score,0);
+  }
+ });
+}
+function completeTeamRelayLeg(room,player,team,leg,now){
+ const stats=computeStats(leg.text,leg.text,Math.max(1,(now-leg.startedAt)/1000));
+ leg.progress=1;
+ leg.completedAt=now;
+ player.roundSubmissions["1"]={score:stats.score,stats};
+ player.submittedRounds.add("1");
+ player.stats["1"]={...stats,relayLeg:team.currentLeg+1,relayLegs:team.legs.length,submitted:true};
+ if(team.currentLeg===team.legs.length-1){
+  team.finishedAt=now;
+  team.elapsedMs=now-team.startedAt;
+  scoreTeamRelay(room);
+ }else{
+  team.currentLeg++;
+  team.legs[team.currentLeg].startedAt=now;
  }
- room.teamScored=groups.every(g=>room.teamScoredGroups.has(g.id));
+ emitRoom(room);
+ if(Object.values(room.game.relay).every(relay=>relay.finishedAt!==null))endGame(room);
+}
+function finalizeUnfinishedTeamRelay(room){
+ for(const team of Object.values(room.game?.relay||{})){
+  if(team.finishedAt!==null)continue;
+  team.timedOut=true;
+  for(const leg of team.legs){
+   const player=room.players.get(leg.playerId);
+   if(!player)continue;
+   const stats=player.stats["1"]||(leg.playerId===team.legs[team.currentLeg]?.playerId
+    ?computeStats(player.typingDrafts?.["1"]||"",leg.text,Math.max(1,(Date.now()-(leg.startedAt||room.game.startsAt))/1000))
+    :{});
+   player.stats["1"]={...stats,relayLeg:team.currentLeg+1,relayLegs:team.legs.length,teamScore:0,teamPlace:null,submitted:leg.completedAt!==null};
+   player.scores["1"]=0;
+   player.total=Object.values(player.scores).reduce((sum,score)=>sum+score,0);
+  }
+ }
 }
 function endGame(room){
  if(!room.game?.active)return;
  for(const timer of room.game.readyTimers||[])clearTimeout(timer);
  const round=room.game.round,key=roundKey(round);
- if(room.game.kind!=="letters"){
+ if(room.game.kind==="team"){
+   finalizeUnfinishedTeamRelay(room);
+ }else if(room.game.kind!=="letters"){
    for(const p of approvedPlayers(room)){
      if(round===4&&!p.qualified)continue;
      p.submittedRounds=p.submittedRounds||new Set();
@@ -221,7 +281,7 @@ function endGame(room){
  }
  room.game.active=false;
  if(room.letterTimer){clearTimeout(room.letterTimer);room.letterTimer=null;}
- if(room.round===1)finishTeamRound(room);
+
  room.status="round-finished";
  emitRoom(room);
  io.to(room.code).emit("game:ended",{round:room.round});
@@ -231,7 +291,7 @@ function startGame(room,round){
  if(!approved.length)return {ok:false,error:"Approve at least one player first."};
  let kind,duration,text=null,targets=null;
  if(round===1){
-   kind="team";duration=room.settings.teamSeconds;text=PASSAGES.team;room.teamScored=false;room.teamScoredGroups=new Set();
+   kind="team";duration=room.settings.teamSeconds;text=PASSAGES.team;
    for(const p of approved){p.roundSubmissions["1"]=null;delete p.scores["1"];delete p.stats["1"];p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
  }
  else if(round===2){kind="code";duration=room.settings.codeSeconds;text=PASSAGES.code;}
@@ -240,6 +300,7 @@ function startGame(room,round){
  const startsAt=Date.now()+3000;
  room.round=round;room.status="playing";room.finishers=[];
  room.game={active:true,kind,round,duration,text,targets,expiredTargets:new Set(),startsAt,endsAt:startsAt+duration*1000,qualifiers:round===4?approved.filter(p=>p.qualified).map(p=>p.id):[]};
+ if(round===1)room.game.relay=createTeamRelay(room,startsAt);
  room.game.readyTimers=[];
  for(const p of approved){
    p.roundSubmissions=p.roundSubmissions||{};
@@ -253,7 +314,7 @@ function startGame(room,round){
    if(round===3){p.hitLetterIds=new Set();p.missedLetterIds=new Set();p.letterRushNextIndex=0;p.scores["3"]=0;p.stats["3"]={hits:0,misses:0,wrong:0,streak:0,bestStreak:0};p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
  }
  emitRoom(room);
- io.to(room.code).emit("game:countdown",{round,kind,duration,startsAt,endsAt:room.game.endsAt,text,targets,qualifiers:room.game.qualifiers,serverNow:Date.now()});
+ io.to(room.code).emit("game:countdown",{round,kind,duration,startsAt,endsAt:room.game.endsAt,text,targets,qualifiers:room.game.qualifiers,relay:serializeRelay(room.game),serverNow:Date.now()});
  scheduleReadyCountdown(room);
  if(round===3)scheduleLetterRushExpiry(room);
  room.timer=setTimeout(()=>{const current=getRoom(room.code);if(current?.game?.round===round)endGame(current)},Math.max(0,room.game.endsAt-Date.now()));
@@ -261,7 +322,7 @@ function startGame(room,round){
 }
 io.on("connection",socket=>{
  socket.on("host:create",({hostName}={},ack=()=>{})=>{
-   const code=newCode(),room={code,hostId:socket.id,hostToken:randomUUID(),hostName:String(hostName||"Cognex Host").slice(0,60),status:"lobby",round:0,players:new Map(),groups:[],game:null,finishers:[],teamScored:false,teamScoredGroups:new Set(),settings:{maxPlayers:100,teamSeconds:30,codeSeconds:60,wordfallSeconds:30,finalSeconds:60,groupSize:3}};
+   const code=newCode(),room={code,hostId:socket.id,hostToken:randomUUID(),hostName:String(hostName||"Cognex Host").slice(0,60),status:"lobby",round:0,players:new Map(),groups:[],game:null,finishers:[],settings:{maxPlayers:100,teamSeconds:180,codeSeconds:60,wordfallSeconds:30,finalSeconds:60,groupSize:3}};
    rooms.set(code,room);socket.join(code);ack({ok:true,code,hostToken:room.hostToken,room:serialize(room,true)});emitRoom(room);
  });
  socket.on("host:reconnect",({code,hostToken}={},ack=()=>{})=>{
@@ -303,6 +364,9 @@ io.on("connection",socket=>{
      for(const group of room.groups)group.playerIds=group.playerIds.map(id=>id===previousId?socket.id:id);
      room.finishers=room.finishers.map(id=>id===previousId?socket.id:id);
      if(room.game?.qualifiers)room.game.qualifiers=room.game.qualifiers.map(id=>id===previousId?socket.id:id);
+     for(const team of Object.values(room.game?.relay||{})){
+       for(const leg of team.legs)if(leg.playerId===previousId)leg.playerId=socket.id;
+     }
      io.sockets.sockets.get(previousId)?.disconnect(true);
    }
    p.connected=true;
@@ -315,6 +379,7 @@ io.on("connection",socket=>{
  socket.on("host:decision",({code,playerId,approved}={})=>{
    const room=getRoom(code);if(!room||room.hostId!==socket.id)return;
    const p=room.players.get(playerId);if(!p)return;
+   if(approved&&room.game?.active&&room.game.round===1&&Date.now()<room.game.endsAt)return socket.emit("host:error",{message:"Wait for the Round 1 relay to finish before approving late players. They can join the next round."});
    if(approved){
      if(room.game?.active&&Date.now()>=room.game.endsAt)endGame(room);
      p.approved=true;
@@ -360,8 +425,14 @@ io.on("connection",socket=>{
    const players=approvedPlayers(room);if(players.length<2)return socket.emit("host:error",{message:"Approve at least two players before creating groups."});
    const size=clamp(Number(groupSize)||room.settings.groupSize,2,8);
    for(let i=players.length-1;i>0;i--){const j=randomInt(i+1);[players[i],players[j]]=[players[j],players[i]];}
-   room.groups=[];players.forEach((p,i)=>{p.group=Math.floor(i/size)+1;});
-   for(let i=0;i<Math.ceil(players.length/size);i++)room.groups.push({id:i+1,playerIds:players.filter(p=>p.group===i+1).map(p=>p.id)});
+   const groupCount=Math.ceil(players.length/size),baseSize=Math.floor(players.length/groupCount),extraPlayers=players.length%groupCount;
+   room.groups=[];let playerIndex=0;
+   for(let index=0;index<groupCount;index++){
+     const memberCount=baseSize+(index<extraPlayers?1:0),members=players.slice(playerIndex,playerIndex+memberCount);
+     members.forEach(player=>{player.group=index+1});
+     room.groups.push({id:index+1,playerIds:members.map(player=>player.id)});
+     playerIndex+=memberCount;
+   }
    room.settings.groupSize=size;room.status="grouped";emitRoom(room);
  });
  socket.on("host:start-round",({code,round}={})=>{
@@ -381,6 +452,7 @@ io.on("connection",socket=>{
  socket.on("player:submit-typing",({code,round,text}={})=>{
    const room=getRoom(code),p=room?.players.get(socket.id);if(!room||!p||!p.approved||!room.game?.active)return;
    const r=room.game.round;if(Number(round)!==r||!["team","code","final"].includes(room.game.kind))return;
+   if(r===1)return;
    if(r===4&&!p.qualified)return;
    if(Date.now()<room.game.startsAt)return;
    const typed=String(text??""),draft=p.typingDrafts?.[roundKey(r)]||"";
@@ -390,15 +462,11 @@ io.on("connection",socket=>{
    p.submittedRounds.add(roundKey(r));
    const stats=computeStats(draft,room.game.text,gameElapsed(room));
    const score=stats.score;
-   if(r===1){p.roundSubmissions["1"]={score,stats};p.stats["1"]={...stats,submitted:true};
-     finishTeamRound(room);
-   }else{
-     submitIndividual(room,p,r,score,stats);
-     if(r===4){
-       p.finalProgress=Math.min(100,Math.floor(draft.length/room.game.text.length*100));
-       if(draft.length>=room.game.text.length&&!room.finishers.includes(p.id)){room.finishers.push(p.id);p.finishOrder=room.finishers.length;p.finalProgress=100;}
-       io.to(room.code).emit("final:progress",{playerId:p.id,progress:p.finalProgress,finishOrder:p.finishOrder,gameName:p.gameName,stats});
-     }
+   submitIndividual(room,p,r,score,stats);
+   if(r===4){
+     p.finalProgress=Math.min(100,Math.floor(draft.length/room.game.text.length*100));
+     if(draft.length>=room.game.text.length&&!room.finishers.includes(p.id)){room.finishers.push(p.id);p.finishOrder=room.finishers.length;p.finalProgress=100;}
+     io.to(room.code).emit("final:progress",{playerId:p.id,progress:p.finalProgress,finishOrder:p.finishOrder,gameName:p.gameName,stats});
    }
    emitRoom(room);
  });
@@ -407,9 +475,25 @@ io.on("connection",socket=>{
    if(!room||!p||!p.approved||!game?.active||!["team","code","final"].includes(game.kind)||Number(round)!==game.round)return;
    if(game.round===4&&!p.qualified)return;
    if(Date.now()<game.startsAt)return;
+   if(Date.now()>=game.endsAt){endGame(room);return}
    p.typingDrafts=p.typingDrafts||{};
    const previous=p.typingDrafts[roundKey(game.round)]||"",next=String(text??"");
-   if(next.length>game.text.length||!isAllowedTypingEdit(previous,next))return;
+   if(game.round===1){
+     const team=game.relay?.[p.group];
+     if(!team||team.finishedAt!==null)return;
+     const leg=team.legs[team.currentLeg];
+     if(!leg||leg.playerId!==p.id||Date.now()<leg.startedAt)return;
+     if(next.length>leg.text.length||!isAllowedTypingEdit(previous,next))return;
+     p.typingDrafts["1"]=next;
+     const previousProgress=leg.progress;
+     leg.progress=next.length/leg.text.length;
+     if(Math.floor(leg.progress*10)>Math.floor(previousProgress*10)||next===leg.text){
+       io.to(room.code).emit("relay:progress",{groupId:team.groupId,playerId:p.id,legIndex:team.currentLeg,progress:leg.progress});
+     }
+     if(next===leg.text)completeTeamRelayLeg(room,p,team,leg,Date.now());
+     return;
+   }
+   if(next.length>game.text.length||!isAllowedTypingEdit(previous,next,game.kind==="code"))return;
    p.typingDrafts[roundKey(game.round)]=next;
  });
  socket.on("player:final-progress",({code,text}={})=>{

@@ -1,0 +1,23 @@
+.team-relay-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;margin:18px 0}
+.team-relay-card{min-width:0;padding:17px;background:linear-gradient(140deg,#171a27,#10131c);border:1px solid #303447}
+.relay-team-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:15px}
+.relay-team-heading>div{display:grid;gap:5px}
+.relay-team-heading strong{font:700 18px 'Barlow Condensed';color:#f2f1f0;letter-spacing:.5px}
+.relay-finish-time{font:12px 'DM Mono';color:var(--gold)}
+.relay-lanes{display:grid;gap:12px}
+.relay-lane{display:grid;grid-template-columns:minmax(0,1fr) 92px;align-items:center;gap:8px 12px}
+.relay-lane-info{display:grid;grid-template-columns:25px minmax(0,1fr);align-items:center;gap:2px 8px}
+.relay-checkpoint{grid-row:span 2;display:grid;place-items:center;width:23px;height:23px;border:1px solid #44495a;border-radius:50%;color:#aeb2c0;font:10px 'DM Mono'}
+.relay-lane-info b{overflow:hidden;color:#d9dbe3;font-size:11px;text-overflow:ellipsis;white-space:nowrap}
+.relay-lane-info small{color:#858b9e;font:9px 'DM Mono';letter-spacing:.6px}
+.relay-lane-active .relay-checkpoint{border-color:var(--gold);color:var(--gold);box-shadow:0 0 12px #ffc45b25}
+.relay-lane-active .relay-lane-info small{color:var(--gold)}
+.relay-lane-complete .relay-checkpoint{border-color:#3a9a70;color:#57df9c}
+.relay-lane-track{grid-column:1/-1;height:5px;overflow:hidden;background:#252938}
+.relay-lane-track i{display:block;height:100%;background:linear-gradient(90deg,#a32b38,var(--red));transition:width .16s ease-out}
+.relay-lane-active .relay-lane-track i{background:linear-gradient(90deg,#d08d37,var(--gold));box-shadow:0 0 10px #ffc45b70}
+.relay-lane-complete .relay-lane-track i{background:linear-gradient(90deg,#26835e,#57df9c)}
+.team-relay-card-active{border-color:#64502f}
+.relay-typing-prompt{overflow-x:auto;overflow-wrap:normal;white-space:pre}
+.game-panel textarea.relay-typing-input{height:56px;min-height:56px;overflow-x:auto;overflow-y:hidden;resize:none;white-space:pre}
+@media(max-width:600px){.team-relay-card{padding:13px}.relay-lane{grid-template-columns:minmax(0,1fr) 65px}}

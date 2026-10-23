@@ -6,12 +6,12 @@ React + Vite + Express + Socket.IO multiplayer typing competition.
 - Host lobby with join-code room creation and approval/rejection.
 - Host access is saved to the host browser and can reconnect to the same in-memory room after navigating away, reloading, or reopening the browser. The host console and pending requests are sent only to the authenticated host socket.
 - Player portal with real-time waiting/approved status and selectable emoji fighter avatars shown in host requests and leaderboards.
-- Players can request entry after the competition starts. If approved during an active round, they receive that round's current state and original end time; between rounds, they are ready for the next round.
+- Players can request entry after the competition starts. Approvals are paused during the Round 1 relay; during later rounds, approved players receive the current state and original end time.
 - Player sessions reconnect after refreshes and temporary network interruptions, restoring the participant and current round rather than creating a duplicate request.
 - Every round begins with server-broadcast 3–2–1–GO countdown stages for the host and connected players, independent of device clock settings; the round timer starts after the cue.
 - Random group assignment with configurable group size.
-- Four sequential host-controlled rounds: team typing, C-code typing, an accelerating moving-character challenge, and the final race.
-- Server-side group-average score assignment for Round 1 when players submit results.
+- Four sequential host-controlled rounds: sentence-based team relay, C-code typing, an accelerating moving-character challenge, and the final race.
+- Round 1 passes the baton in assigned team order after each runner completes their sentence leg. Every teammate receives the same team points: 50 for the fastest finish, with slower teams scored proportionally to their completion times (minimum 1).
 - Live character feedback, WPM (correct characters divided by five per minute), accuracy, errors, and normalized score calculation.
 - Active typing rounds block clipboard copy, cut, paste, and dropped text. The server accepts single-character edits at the cursor (plus four-space Tab indentation in Code Rush) and scores only the server-verified draft.
 - Live leaderboard with round scores and totals.
@@ -19,7 +19,7 @@ React + Vite + Express + Socket.IO multiplayer typing competition.
 - Round 3 scores characters typed in order, adds combo bonuses, deducts points for wrong keys and missed characters, and advances to the next active character after a miss.
 - Hosts can end and delete their arena from the host console; connected players are notified and the host can create a new room immediately.
 - Top-10 qualification for the final; the host race track moves with each finalist's typed-character progress and records who completes the passage first.
-- Round controls enforce the sequence and only unlock the next round after the active round timer has finished. Final leaderboard shows the champion and runner-up.
+- Round controls enforce the sequence and unlock the next round after the active round finishes; Round 1 ends early when every team completes its relay. Final leaderboard shows the champion and runner-up.
 - Responsive samurai-themed UI.
 
 ## Requirements
@@ -61,15 +61,15 @@ The Render Blueprint uses its free plan. Free services can spin down after inact
 ## Competition behavior
 - The host approves each player. Only approved players can participate.
 - Typing inputs focus automatically when a round appears, and keyboard input is accepted during gameplay even if the input box loses focus.
-- Round 1 scores are aggregated per assigned group once all approved members of that group have submitted a result or the round ends. The group average is the mean of each member's normalized score; that average is assigned to every member of that group.
+- Round 1 starts all teams together and automatically passes the baton after each active runner completes their leg. The fastest team receives 50 points per player; other finishing teams receive `round(50 × fastest team time / their team time)`, with a minimum of 1 point. Teams that do not finish before the configured time limit (180 seconds by default) receive 0.
 - WPM = correctly typed characters divided by five and server-measured elapsed minutes. Accuracy = correctly typed characters / typed characters. Round score is a normalized weighted combination of speed and accuracy.
 - Final qualification uses total score from rounds 1–3 and selects up to 10 players. If fewer than 10 approved players exist, all are eligible.
 - The final race board displays live completion progress and finish order. Finalists must type the complete passage to record a finish; partial submissions do not finish the race.
-- Round 1 now uses a longer team passage so there is more text to type throughout the round.
+- Short relay prompts stay on one line and are distributed in consecutive legs across each balanced team; only the runner holding the baton can type. Live typing progress updates each runner's track. Late approvals are queued until the relay finishes to preserve a fair start.
 - Round 3 is Letter Rush: a glowing next character leads one continuous line of mixed letters and numbers moving left-to-right at a deliberately slower pace. Type the highlighted characters in order, one at a time; missed characters pass without penalty, correct hits earn points and build combos, and wrong keys deduct points (scores never drop below zero). The pace increases gradually during the round.
-- Round order stays locked: a host cannot skip, repeat, or start a round before the preceding round finishes. Players approved after Round 1 starts enter a separate group and can join the live round and later rounds.
+- Round order stays locked: a host cannot skip, repeat, or start a round before the preceding round finishes. Requests arriving during Round 1 can be approved after the relay ends, then enter a separate group for later rounds.
 - Monkeytype was used as a reference for in-place character feedback and live speed/accuracy/error displays. Its API is for account and statistics integrations; the game does not require an API key or depend on its service.
 - Room data is held in server memory. Restarting the server clears rooms and scores. Use a persistent database if records must survive server restarts.
 - Host recovery uses a private token in browser local storage; players do not receive pending join requests. Do not clear this browser's local storage during a competition. If the server process restarts, the in-memory room is lost and cannot be recovered from the token alone.
-- The host's player link includes the room code. Share that link with participants; the host must still approve each join request. Players approved after Round 1 are placed in a separate group and can compete from the current or next round, depending on when they are approved.
+- The host's player link includes the room code. Share that link with participants; the host must still approve each join request. Players approved after Round 1 are placed in a separate group for subsequent rounds.
 - Before a live event, rehearse from multiple devices on the actual event network and confirm that the host and player pages remain connected through all four timed rounds.
