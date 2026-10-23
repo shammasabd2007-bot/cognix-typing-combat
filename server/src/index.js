@@ -39,10 +39,37 @@ function emitRoom(room){
  io.to(room.code).emit("room:update",serialize(room));
  if(room.hostId)io.to(room.hostId).emit("host:room-update",serialize(room,true));
 }
+function readyCountdownLabel(game,now=Date.now()){
+ if(now<game.startsAt-2000)return "3";
+ if(now<game.startsAt-1000)return "2";
+ if(now<game.startsAt)return "1";
+ if(now<game.startsAt+700)return "GO";
+ return null;
+}
+function sendReadyCountdown(socket,room){
+ const game=room.game,label=game?.active?readyCountdownLabel(game):null;
+ if(socket&&game?.active)socket.emit("game:ready-countdown",{round:game.round,label});
+}
+function scheduleReadyCountdown(room){
+ const game=room.game;
+ const emit=(label,at=Date.now())=>{
+  const timer=setTimeout(()=>{
+   if(room.game!==game||!game.active)return;
+   io.to(room.code).emit("game:ready-countdown",{round:game.round,label});
+  },Math.max(0,at-Date.now()));
+  game.readyTimers.push(timer);
+ };
+ emit("3");
+ emit("2",game.startsAt-2000);
+ emit("1",game.startsAt-1000);
+ emit("GO",game.startsAt);
+ emit(null,game.startsAt+700);
+}
 function sendCurrentGame(socket,room){
  const game=room.game;
  if(!socket||!game?.active||Date.now()>=game.endsAt)return;
- socket.emit("game:countdown",{round:game.round,kind:game.kind,duration:game.duration,startsAt:game.startsAt,endsAt:game.endsAt,text:game.text,targets:game.targets,qualifiers:game.qualifiers});
+ socket.emit("game:countdown",{round:game.round,kind:game.kind,duration:game.duration,startsAt:game.startsAt,endsAt:game.endsAt,text:game.text,targets:game.targets,qualifiers:game.qualifiers,serverNow:Date.now()});
+ sendReadyCountdown(socket,room);
 }
 function findPlayer(socketId){for(const room of rooms.values()){const p=room.players.get(socketId);if(p)return{room,player:p}}return null}
 function getRoom(code){return rooms.get(String(code||"").trim())}
@@ -98,7 +125,7 @@ function expireLetterRushTargets(room,now=Date.now()){
    const stats=letterRushStats(player);
    stats.misses+=count;
    stats.streak=0;
-   publishLetterRushScore(room,player,0,stats,false);
+   publishLetterRushScore(room,player,-3*count,stats,false);
  }
  if(missedByPlayer.size)emitRoom(room);
 }
@@ -146,6 +173,7 @@ function finishTeamRound(room){
 }
 function endGame(room){
  if(!room.game?.active)return;
+ for(const timer of room.game.readyTimers||[])clearTimeout(timer);
  const round=room.game.round,key=roundKey(round);
  if(room.game.kind!=="letters"){
    for(const p of approvedPlayers(room)){
@@ -189,6 +217,7 @@ function startGame(room,round){
  const startsAt=Date.now()+3000;
  room.round=round;room.status="playing";room.finishers=[];
  room.game={active:true,kind,round,duration,text,targets,expiredTargets:new Set(),startsAt,endsAt:startsAt+duration*1000,qualifiers:round===4?approved.filter(p=>p.qualified).map(p=>p.id):[]};
+ room.game.readyTimers=[];
  for(const p of approved){
    p.roundSubmissions=p.roundSubmissions||{};
    p.submittedRounds=p.submittedRounds||new Set();
@@ -201,7 +230,8 @@ function startGame(room,round){
    if(round===3){p.hitLetterIds=new Set();p.scores["3"]=0;p.stats["3"]={hits:0,misses:0,wrong:0,streak:0,bestStreak:0};p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
  }
  emitRoom(room);
- io.to(room.code).emit("game:countdown",{round,kind,duration,startsAt,endsAt:room.game.endsAt,text,targets,qualifiers:room.game.qualifiers});
+ io.to(room.code).emit("game:countdown",{round,kind,duration,startsAt,endsAt:room.game.endsAt,text,targets,qualifiers:room.game.qualifiers,serverNow:Date.now()});
+ scheduleReadyCountdown(room);
  if(round===3)scheduleLetterRushExpiry(room);
  room.timer=setTimeout(()=>{const current=getRoom(room.code);if(current?.game?.round===round)endGame(current)},Math.max(0,room.game.endsAt-Date.now()));
  return {ok:true};
@@ -213,13 +243,14 @@ io.on("connection",socket=>{
  });
  socket.on("host:reconnect",({code,hostToken}={},ack=()=>{})=>{
    const room=getRoom(code);if(!room||room.hostToken!==hostToken)return ack({ok:false,error:"Host session not found. Create a new room."});
-   room.hostId=socket.id;socket.join(room.code);ack({ok:true,room:serialize(room,true)});emitRoom(room);
+   room.hostId=socket.id;socket.join(room.code);ack({ok:true,room:serialize(room,true)});sendReadyCountdown(socket,room);emitRoom(room);
  });
  socket.on("host:delete-room",({code}={},ack=()=>{})=>{
    const room=getRoom(code);if(!room)return ack({ok:false,error:"Arena not found; it may already have been deleted."});
    if(room.hostId!==socket.id)return ack({ok:false,error:"Only the current host can delete this arena."});
    if(room.timer)clearTimeout(room.timer);
    if(room.letterTimer)clearTimeout(room.letterTimer);
+   for(const timer of room.game?.readyTimers||[])clearTimeout(timer);
    io.to(room.code).emit("room:closed");
    for(const player of room.players.values())io.sockets.sockets.get(player.id)?.leave(room.code);
    socket.leave(room.code);
@@ -254,7 +285,8 @@ io.on("connection",socket=>{
    p.connected=true;
    socket.join(room.code);
    const game=room.game,key=game?roundKey(game.round):null;
-   ack({ok:true,roomCode:room.code,playerId:p.id,approved:p.approved,room:serialize(room),player:{draft:key?(p.typingDrafts?.[key]||""):"",hitLetterIds:[...(p.hitLetterIds||[])],submitted:!!(key&&p.submittedRounds?.has(key))}});
+   ack({ok:true,roomCode:room.code,playerId:p.id,approved:p.approved,room:serialize(room),serverNow:Date.now(),player:{draft:key?(p.typingDrafts?.[key]||""):"",hitLetterIds:[...(p.hitLetterIds||[])],submitted:!!(key&&p.submittedRounds?.has(key))}});
+   sendReadyCountdown(socket,room);
    emitRoom(room);
  });
  socket.on("host:decision",({code,playerId,approved}={})=>{

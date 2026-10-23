@@ -8,14 +8,14 @@ React + Vite + Express + Socket.IO multiplayer typing competition.
 - Player portal with real-time waiting/approved status and selectable emoji fighter avatars shown in host requests and leaderboards.
 - Players can request entry after the competition starts. If approved during an active round, they receive that round's current state and original end time; between rounds, they are ready for the next round.
 - Player sessions reconnect after refreshes and temporary network interruptions, restoring the participant and current round rather than creating a duplicate request.
-- Every round begins with a synchronized three-second 3–2–1–GO countdown for the host and connected players; the round timer starts after the cue.
+- Every round begins with server-broadcast 3–2–1–GO countdown stages for the host and connected players, independent of device clock settings; the round timer starts after the cue.
 - Random group assignment with configurable group size.
 - Four sequential host-controlled rounds: team typing, C-code typing, an accelerating moving-character challenge, and the final race.
 - Server-side group-average score assignment for Round 1 when players submit results.
 - Live character feedback, WPM (correct characters divided by five per minute), accuracy, errors, and normalized score calculation.
 - Live leaderboard with round scores and totals.
 - Round 3 sends a continuous single-lane stream of mixed letters and numbers from left to right; each character takes 10 seconds to cross initially, gradually reaching 6 seconds, while new characters arrive every 1.8 to 1.35 seconds.
-- Round 3 scores characters typed in order, adds combo bonuses, deducts points for wrong keys, and lets missed characters pass without a score penalty.
+- Round 3 scores characters typed in order, adds combo bonuses, deducts points for wrong keys and missed characters, and advances to the next active character after a miss.
 - Hosts can end and delete their arena from the host console; connected players are notified and the host can create a new room immediately.
 - Top-10 qualification for the final; the host race track moves with each finalist's typed-character progress and records who completes the passage first.
 - Round controls enforce the sequence and only unlock the next round after the active round timer has finished. Final leaderboard shows the champion and runner-up.
