@@ -74,9 +74,13 @@ function sendCurrentGame(socket,room){
 function findPlayer(socketId){for(const room of rooms.values()){const p=room.players.get(socketId);if(p)return{room,player:p}}return null}
 function getRoom(code){return rooms.get(String(code||"").trim())}
 function clamp(n,min,max){return Math.max(min,Math.min(max,n))}
-function isSingleCharacterEdit(previous,next){
- return next.length===previous.length+1&&next.startsWith(previous)
-   ||previous.length===next.length+1&&previous.startsWith(next);
+function isAllowedTypingEdit(previous,next){
+ let prefix=0;
+ while(prefix<previous.length&&prefix<next.length&&previous[prefix]===next[prefix])prefix++;
+ let suffix=0;
+ while(suffix<previous.length-prefix&&suffix<next.length-prefix&&previous[previous.length-1-suffix]===next[next.length-1-suffix])suffix++;
+ const removed=previous.length-prefix-suffix,added=next.length-prefix-suffix;
+ return removed===1&&added===0||removed===0&&(added===1||added===4&&next.slice(prefix,prefix+added)==="    ");
 }
 function gameElapsed(room){return clamp((Date.now()-room.game.startsAt)/1000,1,room.game.duration)}
 function computeStats(text,target,elapsedSeconds){
@@ -405,7 +409,7 @@ io.on("connection",socket=>{
    if(Date.now()<game.startsAt)return;
    p.typingDrafts=p.typingDrafts||{};
    const previous=p.typingDrafts[roundKey(game.round)]||"",next=String(text??"");
-   if(next.length>game.text.length||!isSingleCharacterEdit(previous,next))return;
+   if(next.length>game.text.length||!isAllowedTypingEdit(previous,next))return;
    p.typingDrafts[roundKey(game.round)]=next;
  });
  socket.on("player:final-progress",({code,text}={})=>{
