@@ -12,7 +12,8 @@ const allowedOrigins=(process.env.CLIENT_ORIGIN||"").split(",").map(origin=>orig
 if(production&&(!allowedOrigins.length||allowedOrigins.includes("*")))throw new Error("Set CLIENT_ORIGIN to the exact frontend origin(s) before running in production.");
 const corsOrigin=allowedOrigins.length?allowedOrigins:true;
 app.use(cors({origin:corsOrigin}));
-app.get("/api/health",(_req,res)=>res.json({ok:true,name:"Cognix Typing Combat"}));
+app.get("/",(_req,res)=>res.json({ok:true,name:"Cognex Typing Combat API",message:"The game is hosted separately. Open the Vercel frontend to play.",health:"/api/health",frontend:allowedOrigins.find(origin=>origin.startsWith("https://")&&!origin.includes("pending.invalid"))||null}));
+app.get("/api/health",(_req,res)=>res.json({ok:true,name:"Cognex Typing Combat"}));
 const server=http.createServer(app);
 const io=new Server(server,{cors:{origin:corsOrigin},allowRequest:(req,callback)=>callback(null,!production||(typeof req.headers.origin==="string"&&allowedOrigins.includes(req.headers.origin))),pingInterval:20000,pingTimeout:25000});
 
@@ -22,7 +23,7 @@ const PASSAGES={
  final:"Extraordinary perseverance transforms difficult challenges into memorable achievements. Precision, concentration, consistency, and calm decision making separate a good attempt from a great performance. Every deliberate keystroke demonstrates discipline, resilience, and the ability to maintain accuracy under pressure.",
  code:`#include <stdio.h>\n\nint main(void) {\n    int number;\n    printf("Enter a number: ");\n    scanf("%d", &number);\n\n    if (number % 2 == 0) {\n        printf("Even number\\n");\n    } else {\n        printf("Odd number\\n");\n    }\n    return 0;\n}`
 };
-const PLAYER_AVATARS=["🐻","🦊","🐼","🐸","🐵","🐱","🐨","🦌","🐷","🐰","🐻‍❄️","🧸","🦄","🐉","🧙","🦅","🦋","🐢","🐬","🦈","🐺","🐯","🦉","🦇","🐙","🦖","🦚","🐴","🦓","🦛","🦫","🐥"];
+const PLAYER_AVATARS=["⚔️","🛡️","🗡️","🏹","🥷","🧙","🧛","🧟","🦸‍♂️","🦹‍♀️","🧝‍♂️","👾","👽","🤖","💀","☠️","👻","🔥","⚡","💥","💣","🧨","🎯","🏆","🎮","🕹️","🚀","🛸","🪄","🔮","🪓","🪖"];
 const LETTER_RUSH_CHARACTERS="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const roundKey=r=>String(r);
 function newCode(){let c;do{c=String(randomInt(100000,1000000))}while(rooms.has(c));return c}
@@ -37,6 +38,11 @@ function serialize(room,includeRequests=false){
 function emitRoom(room){
  io.to(room.code).emit("room:update",serialize(room));
  if(room.hostId)io.to(room.hostId).emit("host:room-update",serialize(room,true));
+}
+function sendCurrentGame(socket,room){
+ const game=room.game;
+ if(!socket||!game?.active||Date.now()>=game.endsAt)return;
+ socket.emit("game:countdown",{round:game.round,kind:game.kind,duration:game.duration,startsAt:game.startsAt,endsAt:game.endsAt,text:game.text,targets:game.targets,qualifiers:game.qualifiers});
 }
 function findPlayer(socketId){for(const room of rooms.values()){const p=room.players.get(socketId);if(p)return{room,player:p}}return null}
 function getRoom(code){return rooms.get(String(code||"").trim())}
@@ -180,7 +186,7 @@ function startGame(room,round){
  else if(round===2){kind="code";duration=room.settings.codeSeconds;text=PASSAGES.code;}
  else if(round===3){kind="letters";duration=room.settings.wordfallSeconds;targets=makeLetterRushTargets(duration);}
  else {kind="final";duration=room.settings.finalSeconds;text=PASSAGES.final;}
- const startsAt=Date.now()+1500;
+ const startsAt=Date.now()+3000;
  room.round=round;room.status="playing";room.finishers=[];
  room.game={active:true,kind,round,duration,text,targets,expiredTargets:new Set(),startsAt,endsAt:startsAt+duration*1000,qualifiers:round===4?approved.filter(p=>p.qualified).map(p=>p.id):[]};
  for(const p of approved){
@@ -202,7 +208,7 @@ function startGame(room,round){
 }
 io.on("connection",socket=>{
  socket.on("host:create",({hostName}={},ack=()=>{})=>{
-   const code=newCode(),room={code,hostId:socket.id,hostToken:randomUUID(),hostName:String(hostName||"Cognix Host").slice(0,60),status:"lobby",round:0,players:new Map(),groups:[],game:null,finishers:[],teamScored:false,teamScoredGroups:new Set(),settings:{maxPlayers:100,teamSeconds:30,codeSeconds:60,wordfallSeconds:30,finalSeconds:60,groupSize:3}};
+   const code=newCode(),room={code,hostId:socket.id,hostToken:randomUUID(),hostName:String(hostName||"Cognex Host").slice(0,60),status:"lobby",round:0,players:new Map(),groups:[],game:null,finishers:[],teamScored:false,teamScoredGroups:new Set(),settings:{maxPlayers:100,teamSeconds:30,codeSeconds:60,wordfallSeconds:30,finalSeconds:60,groupSize:3}};
    rooms.set(code,room);socket.join(code);ack({ok:true,code,hostToken:room.hostToken,room:serialize(room,true)});emitRoom(room);
  });
  socket.on("host:reconnect",({code,hostToken}={},ack=()=>{})=>{
@@ -222,21 +228,66 @@ io.on("connection",socket=>{
  });
  socket.on("player:join",({code,name,gameName,club,avatar}={},ack=()=>{})=>{
    const room=getRoom(code);if(!room)return ack({ok:false,error:"Room code not found."});
-   if(room.status==="playing")return ack({ok:false,error:"A round is running. Ask the host if late joining is allowed."});
-   if(room.round>0)return ack({ok:false,error:"This competition has started and the player roster is locked."});
+   if(room.round===4&&room.status==="round-finished")return ack({ok:false,error:"This competition has finished and is no longer accepting players."});
    if(room.players.size>=room.settings.maxPlayers)return ack({ok:false,error:"Room is full."});
    name=String(name||"").trim().slice(0,50);gameName=String(gameName||"").trim().slice(0,30);
-   if(!name||!gameName||!["Cognix","Open Source Club (OSC)"].includes(club)||!PLAYER_AVATARS.includes(avatar))return ack({ok:false,error:"Enter your name, game name, choose an avatar, and select your club."});
+   if(!name||!gameName||!["Cognex","Open Source Club (OSC)"].includes(club)||!PLAYER_AVATARS.includes(avatar))return ack({ok:false,error:"Enter your name, game name, choose an avatar, and select your club."});
    if([...room.players.values()].some(p=>p.gameName.toLowerCase()===gameName.toLowerCase()))return ack({ok:false,error:"That game name is already in use."});
-   const p={id:socket.id,name,gameName,avatar,club,approved:false,group:null,scores:{},total:0,stats:{},connected:true,joinedAt:Date.now(),roundSubmissions:{},qualified:false,finalProgress:0,finishOrder:null};
-   room.players.set(socket.id,p);socket.join(room.code);ack({ok:true,roomCode:room.code,playerId:p.id});
+   const p={id:socket.id,playerToken:randomUUID(),name,gameName,avatar,club,approved:false,group:null,scores:{},total:0,stats:{},connected:true,joinedAt:Date.now(),roundSubmissions:{},qualified:false,finalProgress:0,finishOrder:null};
+   room.players.set(socket.id,p);socket.join(room.code);ack({ok:true,roomCode:room.code,playerId:p.id,playerToken:p.playerToken});
    io.to(room.hostId).emit("player:request",{id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club});emitRoom(room);
+ });
+ socket.on("player:reconnect",({code,playerToken}={},ack=()=>{})=>{
+   const room=getRoom(code);
+   const entry=room&&[...room.players.entries()].find(([,p])=>p.playerToken===playerToken);
+   if(!room||!entry)return ack({ok:false,error:"Player session not found. Rejoin using the room link and code."});
+   const [previousId,p]=entry;
+   if(previousId!==socket.id){
+     room.players.delete(previousId);
+     p.id=socket.id;
+     room.players.set(socket.id,p);
+     for(const group of room.groups)group.playerIds=group.playerIds.map(id=>id===previousId?socket.id:id);
+     room.finishers=room.finishers.map(id=>id===previousId?socket.id:id);
+     if(room.game?.qualifiers)room.game.qualifiers=room.game.qualifiers.map(id=>id===previousId?socket.id:id);
+     io.sockets.sockets.get(previousId)?.disconnect(true);
+   }
+   p.connected=true;
+   socket.join(room.code);
+   const game=room.game,key=game?roundKey(game.round):null;
+   ack({ok:true,roomCode:room.code,playerId:p.id,approved:p.approved,room:serialize(room),player:{draft:key?(p.typingDrafts?.[key]||""):"",hitLetterIds:[...(p.hitLetterIds||[])],submitted:!!(key&&p.submittedRounds?.has(key))}});
+   emitRoom(room);
  });
  socket.on("host:decision",({code,playerId,approved}={})=>{
    const room=getRoom(code);if(!room||room.hostId!==socket.id)return;
    const p=room.players.get(playerId);if(!p)return;
-   if(approved)p.approved=true;else{io.to(playerId).emit("player:rejected");room.players.delete(playerId);}
+   if(approved){
+     if(room.game?.active&&Date.now()>=room.game.endsAt)endGame(room);
+     p.approved=true;
+     if(room.round>0){
+       const groupId=Math.max(0,...room.groups.map(group=>group.id))+1;
+       p.group=groupId;
+       room.groups.push({id:groupId,playerIds:[p.id]});
+       p.qualified=true;
+       if(room.game?.active){
+         const key=roundKey(room.game.round);
+         p.roundSubmissions[key]=null;
+         p.submittedRounds=new Set();
+         p.typingDrafts={[key]:""};
+         if(room.game.kind==="letters"){
+           p.hitLetterIds=new Set();
+           p.scores["3"]=0;
+           p.stats["3"]={hits:0,misses:0,wrong:0,streak:0,bestStreak:0};
+         }
+         if(room.game.round===4){
+           p.finalProgress=0;
+           p.finishOrder=null;
+           room.game.qualifiers.push(p.id);
+         }
+       }
+     }
+   }else{io.to(playerId).emit("player:rejected");room.players.delete(playerId);}
    io.to(playerId).emit("player:approval",{approved:!!approved});emitRoom(room);
+   if(approved)sendCurrentGame(io.sockets.sockets.get(p.id),room);
  });
  socket.on("host:settings",({code,settings}={})=>{
    const room=getRoom(code);if(!room||room.hostId!==socket.id)return;
@@ -340,4 +391,4 @@ io.on("connection",socket=>{
  });
 });
 const port=Number(process.env.PORT)||7001;
-server.listen(port,"0.0.0.0",()=>console.log(`Cognix Typing Combat listening on ${port}`));
+server.listen(port,"0.0.0.0",()=>console.log(`Cognex Typing Combat listening on ${port}`));

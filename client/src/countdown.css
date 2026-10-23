@@ -1,0 +1,19 @@
+.start-countdown{position:fixed;inset:0;z-index:20;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at center,#19131ddd 0%,#090b12f2 60%,#05060bf7 100%);backdrop-filter:blur(10px);animation:countdown-screen-in .22s ease-out both}
+.countdown-card{position:relative;display:flex;min-width:min(310px,82vw);min-height:360px;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:36px 48px;border:1px solid #593038;background:linear-gradient(145deg,#181a25ef,#0c0e16f5);box-shadow:0 0 0 1px #ff4b4215,0 20px 90px #000a,0 0 70px #ff4b421c;isolation:isolate}
+.countdown-card:before,.countdown-card:after{position:absolute;z-index:-1;content:"";inset:12px;border:1px solid #ffffff0b;clip-path:polygon(0 0,18% 0,18% 2px,2px 2px,2px 18%,0 18%,0 0,82% 0,100% 0,100% 18%,calc(100% - 2px) 18%,calc(100% - 2px) 2px,82% 2px)}
+.countdown-card:after{transform:rotate(180deg)}
+.countdown-kicker{color:var(--red);font:11px 'DM Mono',monospace;letter-spacing:3px;text-align:center}
+.countdown-core{position:relative;display:grid;width:180px;height:180px;place-items:center;border:1px solid #ff4b4280;border-radius:50%;background:radial-gradient(circle,#ff4b4217 0%,#ff4b4208 48%,transparent 70%);box-shadow:inset 0 0 34px #ff4b421c,0 0 40px #ff4b421f;animation:countdown-number-in .42s cubic-bezier(.2,.85,.25,1.15) both}
+.countdown-core:before,.countdown-core:after{position:absolute;content:"";inset:9px;border:1px solid #ffc45b54;border-radius:50%;transform:rotate(-24deg) scaleX(.84)}
+.countdown-core:after{transform:rotate(24deg) scaleX(.84)}
+.countdown-core span{color:#fff;font:900 100px/.9 'Barlow Condensed',sans-serif;text-shadow:0 0 25px #ff4b42a6}
+.countdown-go{border-color:#ffc45b;background:radial-gradient(circle,#ffc45b28 0%,#ff4b4210 58%,transparent 72%);box-shadow:inset 0 0 34px #ffc45b20,0 0 55px #ffc45b38}
+.countdown-go span{color:var(--gold);font-size:72px;text-shadow:0 0 28px #ffc45b99}
+.countdown-message{color:#f2f1f0;font:600 11px 'DM Mono',monospace;letter-spacing:4px}
+.countdown-orbit{position:absolute;z-index:-1;width:250px;height:250px;border:1px solid #ff4b4220;border-radius:50%;animation:countdown-orbit 12s linear infinite}
+.countdown-orbit-two{width:310px;height:310px;border-color:#ffc45b16;animation-direction:reverse;animation-duration:18s}
+@keyframes countdown-screen-in{from{opacity:0}to{opacity:1}}
+@keyframes countdown-number-in{from{opacity:0;transform:scale(.72)}to{opacity:1;transform:scale(1)}}
+@keyframes countdown-orbit{to{transform:rotate(360deg)}}
+@media(max-width:480px){.countdown-card{min-width:78vw;min-height:320px;padding:30px 24px}.countdown-core{width:156px;height:156px}.countdown-core span{font-size:88px}.countdown-go span{font-size:64px}.countdown-orbit{width:220px;height:220px}.countdown-orbit-two{width:270px;height:270px}}
+@media(prefers-reduced-motion:reduce){.start-countdown,.countdown-core,.countdown-orbit{animation:none}}

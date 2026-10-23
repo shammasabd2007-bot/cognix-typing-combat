@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: cognix-typing-combat-server
+    name: cognex-typing-combat-server
     runtime: node
     rootDir: server
     plan: free
