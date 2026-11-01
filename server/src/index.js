@@ -114,7 +114,7 @@ function scheduleReadyCountdown(room){
 }
 function sendCurrentGame(socket,room){
  const game=room.game;
- if(!socket||!game?.active||Date.now()>=game.endsAt)return;
+ if(!socket||!game?.active||game.endsAt!==null&&game.endsAt!==undefined&&Date.now()>=game.endsAt)return;
  socket.emit("game:countdown",{round:game.round,kind:game.kind,duration:game.duration,startsAt:game.startsAt,endsAt:game.endsAt,text:game.text,targets:game.targets,qualifiers:game.qualifiers,relay:serializeRelay(game),arena:serializeArena(game.arena,room.players.get(socket.id)?.id),serverNow:Date.now()});
  sendReadyCountdown(socket,room);
 }
@@ -131,18 +131,11 @@ function isAllowedTypingEdit(previous,next,allowIndent=false){
 }
 function gameElapsed(room){return clamp((Date.now()-room.game.startsAt)/1000,1,room.game.duration)}
 function splitTeamRelayPassage(text,memberCount){
- const sentences=text.match(/[^.!?]+[.!?]+/g)||[text];
- const legs=[];
- let sentenceIndex=0;
- for(let legIndex=0;legIndex<memberCount;legIndex++){
-  const legsLeft=memberCount-legIndex,sentencesLeft=sentences.length-sentenceIndex;
-  const sentencesForLeg=legIndex===memberCount-1?sentencesLeft:Math.max(1,Math.round(sentencesLeft/legsLeft));
-  const selected=sentences.slice(sentenceIndex,sentenceIndex+sentencesForLeg);
-  const legText=selected.join("").trim();
-  legs.push(`${legText?`${legText} `:""}${RELAY_BONUS_WORDS}`);
-  sentenceIndex+=sentencesForLeg;
- }
- return legs;
+ const words=text.trim().split(/\s+/),bonusWords=RELAY_BONUS_WORDS.split(/\s+/);
+ const wordsPerPlayer=memberCount===2?19:14,totalWords=wordsPerPlayer*memberCount;
+ while(words.length<totalWords)words.push(...bonusWords);
+ words.length=totalWords;
+ return Array.from({length:memberCount},(_,index)=>words.slice(index*wordsPerPlayer,(index+1)*wordsPerPlayer).join(" "));
 }
 function createTeamRelay(room,startsAt,preciseStartsAt){
  const relay={};
@@ -318,31 +311,6 @@ function completeTeamRelayLeg(room,player,team,leg,now,preciseNow){
  emitRoom(room);
  if(Object.values(room.game.relay).every(relay=>relay.finishedAt!==null))endGame(room);
 }
-function finalizeUnfinishedTeamRelay(room){
- for(const team of Object.values(room.game?.relay||{})){
-  if(team.finishedAt!==null)continue;
-  team.timedOut=true;
-  const totalCharacters=team.legs.reduce((sum,leg)=>sum+leg.text.length,0);
-  let correctCharacters=0;
-  for(const [index,leg] of team.legs.entries()){
-   if(leg.completedAt!==null){correctCharacters+=leg.text.length;continue;}
-   if(index!==team.currentLeg)continue;
-   const player=room.players.get(leg.playerId),draft=player?.typingDrafts?.["1"]||"";
-   for(let charIndex=0;charIndex<Math.min(draft.length,leg.text.length);charIndex++)if(draft[charIndex]===leg.text[charIndex])correctCharacters++;
-  }
-  team.score=totalCharacters?Number((100*correctCharacters/totalCharacters).toFixed(9)):0;
-  for(const leg of team.legs){
-   const player=room.players.get(leg.playerId);
-   if(!player)continue;
-   const stats=player.stats["1"]||(leg.playerId===team.legs[team.currentLeg]?.playerId
-    ?computeStats(player.typingDrafts?.["1"]||"",leg.text,Math.max(1,(Date.now()-(leg.startedAt||room.game.startsAt))/1000))
-    :{});
-   player.stats["1"]={...stats,relayLeg:team.currentLeg+1,relayLegs:team.legs.length,teamScore:team.score,teamProgressPercent:team.score,teamPlace:null,submitted:leg.completedAt!==null};
-   player.scores["1"]=team.score;
-   player.total=Number(Object.values(player.scores).reduce((sum,score)=>sum+score,0).toFixed(9));
-  }
- }
-}
 function finalizeArenaScores(room){
  const arena=room.game?.arena;
  if(!arena)return;
@@ -358,12 +326,12 @@ function finalizeArenaScores(room){
 }
 function endGame(room){
  if(!room.game?.active)return;
+ if(room.game.kind==="team"&&Object.values(room.game.relay||{}).some(team=>team.finishedAt===null))return;
+ if(room.timer){clearTimeout(room.timer);room.timer=null;}
  for(const timer of room.game.readyTimers||[])clearTimeout(timer);
  if(room.game.arenaTimer){clearInterval(room.game.arenaTimer);room.game.arenaTimer=null;}
  const round=room.game.round,key=roundKey(round);
- if(room.game.kind==="team"){
-   finalizeUnfinishedTeamRelay(room);
- }else if(room.game.kind==="arena"){
+ if(room.game.kind==="arena"){
    finalizeArenaScores(room);
  }else{
    for(const p of approvedPlayers(room)){
@@ -398,7 +366,7 @@ function startGame(room,round){
  if(!approved.length)return {ok:false,error:"Approve at least one player first."};
  let kind,duration,text=null,targets=null;
  if(round===1){
-   kind="team";duration=room.settings.teamSeconds;text=PASSAGES.team;
+   kind="team";duration=null;text=PASSAGES.team;
    for(const p of approved){p.roundSubmissions["1"]=null;delete p.scores["1"];delete p.stats["1"];p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
  }
  else if(round===2){kind="code";duration=room.settings.codeSeconds;text=PASSAGES.code;}
@@ -406,7 +374,7 @@ function startGame(room,round){
  else {kind="final";duration=room.settings.finalSeconds;text=PASSAGES.final;}
  const startsAt=Date.now()+3000;
  room.round=round;room.status="playing";room.finishers=[];
- room.game={active:true,kind,round,duration,text,targets,startsAt,endsAt:startsAt+duration*1000,qualifiers:round===4?approved.filter(p=>p.qualified).map(p=>p.id):[],arena:null,arenaTimer:null};
+ room.game={active:true,kind,round,duration,text,targets,startsAt,endsAt:duration===null?null:startsAt+duration*1000,qualifiers:round===4?approved.filter(p=>p.qualified).map(p=>p.id):[],arena:null,arenaTimer:null};
  if(round===1){
    const preciseStartsAt=performance.now()+(startsAt-Date.now());
    room.game.relay=createTeamRelay(room,startsAt,preciseStartsAt);
@@ -428,12 +396,12 @@ function startGame(room,round){
    io.to(room.code).emit("game:countdown",{round,kind,duration,startsAt,endsAt:room.game.endsAt,text,targets,qualifiers:room.game.qualifiers,relay:serializeRelay(room.game),arena:serializeArena(room.game.arena),serverNow:Date.now()});
  if(round===3)emitArenaState(room);
  scheduleReadyCountdown(room);
- room.timer=setTimeout(()=>{const current=getRoom(room.code);if(current?.game?.round===round)endGame(current)},Math.max(0,room.game.endsAt-Date.now()));
+ if(room.game.endsAt!==null)room.timer=setTimeout(()=>{const current=getRoom(room.code);if(current?.game?.round===round)endGame(current)},Math.max(0,room.game.endsAt-Date.now()));
  return {ok:true};
 }
 io.on("connection",socket=>{
  socket.on("host:create",({hostName}={},ack=()=>{})=>{
-   const code=newCode(),room={code,hostId:socket.id,hostToken:randomUUID(),hostName:String(hostName||"Cognex Host").slice(0,60),status:"lobby",round:0,players:new Map(),groups:[],game:null,finishers:[],settings:{maxPlayers:100,teamSeconds:180,codeSeconds:60,arenaSeconds:180,finalSeconds:60,groupSize:3}};
+   const code=newCode(),room={code,hostId:socket.id,hostToken:randomUUID(),hostName:String(hostName||"Cognex Host").slice(0,60),status:"lobby",round:0,players:new Map(),groups:[],game:null,finishers:[],settings:{maxPlayers:100,codeSeconds:60,arenaSeconds:180,finalSeconds:60,groupSize:3}};
    rooms.set(code,room);socket.join(code);ack({ok:true,code,hostToken:room.hostToken,room:serialize(room,true)});emitRoom(room);
  });
  socket.on("host:reconnect",({code,hostToken}={},ack=()=>{})=>{
@@ -492,9 +460,9 @@ io.on("connection",socket=>{
  socket.on("host:decision",({code,playerId,approved}={})=>{
    const room=getRoom(code);if(!room||room.hostId!==socket.id)return;
    const p=room.players.get(playerId);if(!p)return;
-   if(approved&&room.game?.active&&room.game.round===1&&Date.now()<room.game.endsAt)return socket.emit("host:error",{message:"Wait for the Round 1 relay to finish before approving late players. They can join the next round."});
+   if(approved&&room.game?.active&&room.game.round===1)return socket.emit("host:error",{message:"Wait for the Round 1 relay to finish before approving late players. They can join the next round."});
    if(approved){
-     if(room.game?.active&&Date.now()>=room.game.endsAt)endGame(room);
+     if(room.game?.active&&room.game.endsAt!==null&&room.game.endsAt!==undefined&&Date.now()>=room.game.endsAt)endGame(room);
      p.approved=true;
      if(room.round>0){
        const groupId=Math.max(0,...room.groups.map(group=>group.id))+1;
@@ -520,9 +488,9 @@ io.on("connection",socket=>{
  });
  socket.on("host:settings",({code,settings}={})=>{
    const room=getRoom(code);if(!room||room.hostId!==socket.id)return;
-   for(const key of ["teamSeconds","codeSeconds","finalSeconds"]){const n=Number(settings?.[key]);if(Number.isInteger(n)&&n>=15&&n<=180)room.settings[key]=n;}
+   for(const key of ["codeSeconds","finalSeconds"]){const n=Number(settings?.[key]);if(Number.isInteger(n)&&n>=15&&n<=180)room.settings[key]=n;}
    const arenaSeconds=Number(settings?.arenaSeconds);if(Number.isInteger(arenaSeconds)&&arenaSeconds>=60&&arenaSeconds<=600)room.settings.arenaSeconds=arenaSeconds;
-   const size=Number(settings?.groupSize);if(Number.isInteger(size)&&size>=2&&size<=8)room.settings.groupSize=size;
+   const size=Number(settings?.groupSize);if(Number.isInteger(size)&&size>=2&&size<=6)room.settings.groupSize=size;
    emitRoom(room);
  });
  socket.on("host:groups",({code,groupSize}={})=>{
@@ -530,7 +498,7 @@ io.on("connection",socket=>{
    if(room.status==="playing")return socket.emit("host:error",{message:"Finish the current round before changing groups."});
    if(room.round>0)return socket.emit("host:error",{message:"Groups cannot be changed after Round 1 has started."});
    const players=approvedPlayers(room);if(players.length<2)return socket.emit("host:error",{message:"Approve at least two players before creating groups."});
-   const size=clamp(Number(groupSize)||room.settings.groupSize,2,8);
+   const size=clamp(Number(groupSize)||room.settings.groupSize,2,6);
    for(let i=players.length-1;i>0;i--){const j=randomInt(i+1);[players[i],players[j]]=[players[j],players[i]];}
    const groupCount=Math.ceil(players.length/size),baseSize=Math.floor(players.length/groupCount),extraPlayers=players.length%groupCount;
    room.groups=[];let playerIndex=0;
@@ -583,7 +551,7 @@ io.on("connection",socket=>{
    if(!room||!p||!p.approved||!game?.active||!["team","code","final"].includes(game.kind)||Number(round)!==game.round)return;
    if(game.round===4&&!p.qualified)return;
    if(Date.now()<game.startsAt)return;
-   if(Date.now()>=game.endsAt){endGame(room);return}
+   if(game.endsAt!==null&&game.endsAt!==undefined&&Date.now()>=game.endsAt){endGame(room);return}
    p.typingDrafts=p.typingDrafts||{};
    const previous=p.typingDrafts[roundKey(game.round)]||"",next=String(text??"");
    if(game.round===1){

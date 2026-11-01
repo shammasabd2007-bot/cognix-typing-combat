@@ -8,10 +8,10 @@ React + Vite + Express + Socket.IO multiplayer typing competition.
 - Player portal with real-time waiting/approved status and selectable emoji fighter avatars shown in host requests and leaderboards.
 - Players can request entry after the competition starts. Approvals are paused during the Round 1 relay; during later rounds, approved players receive the current state and original end time.
 - Player sessions reconnect after refreshes and temporary network interruptions, restoring the participant and current round rather than creating a duplicate request.
-- Every round begins with server-broadcast 3–2–1–GO countdown stages for the host and connected players, independent of device clock settings; the round timer starts after the cue.
-- Random group assignment with configurable group size.
-- Four sequential host-controlled rounds: sentence-based team relay, C-code typing, Arena Combat, and the final race.
-- Round scores use a 0–100 scale. Round 1 passes the baton in assigned team order; every teammate receives the same score. Finished teams score by high-resolution completion time, with the fastest at 100 and slower teams scaled proportionally (minimum 1). If time expires, each team scores by its share of correctly completed relay characters.
+- Every round begins with server-broadcast 3–2–1–GO countdown stages for the host and connected players, independent of device clock settings. Timed rounds begin their timer after the cue; Round 1 has no timer.
+- Random group assignment with configurable team sizes from 2 to 6.
+- Four sequential host-controlled rounds: word-balanced team relay, C-code typing, Arena Combat, and the final race.
+- Round scores use a 0–100 scale. Round 1 has no timer and ends only after every team completes its relay. Teammates share their team score; finished teams score by high-resolution completion time, with the fastest at 100 and slower teams scaled proportionally (minimum 1).
 - Live character feedback, gross WPM (all typed characters divided by five per minute), accuracy, errors, and normalized score calculation.
 - Active typing rounds block clipboard copy, cut, paste, and dropped text. The server accepts single-character edits at the cursor (plus four-space Tab indentation in Code Rush) and scores only the server-verified draft.
 - Live leaderboard with round scores and totals.
@@ -63,6 +63,7 @@ The Render Blueprint uses its free plan. Free services can spin down after inact
 - Typing inputs focus automatically when a round appears, and keyboard input is accepted during gameplay even if the input box loses focus.
 - Round 1 starts all teams together and automatically passes the baton after each active runner completes their leg. The fastest finished team receives 100 points per player; other finished teams receive `100 × fastest team time / their team time`, with a minimum of 1 point. Teams that time out receive a shared score equal to `100 × correctly typed characters across completed/current legs / total relay characters`. Untyped future legs earn no progress points.
 - WPM = all typed characters divided by five and server-measured elapsed minutes. Accuracy = correctly typed characters / typed characters. Round 2 computes `round(WPM × (0.7 + 0.3 × accuracy / 100))`, then scales every submitted result against the best result in that match so the leader receives 100. Round 4 uses that speed-and-accuracy formula at half scale, capped at 100. Round 3 tracks each letter attempt against a valid nearby-rival word prefix for the same character-based accuracy measure.
+- Round 1 gives each runner in a two-player team a 19-word leg. Teams of 3–6 give each runner a 14-word leg. All legs in a team have equal word counts, and the round finishes when every team's last runner completes.
 - Final qualification uses total score from rounds 1–3 and selects up to 10 players. If fewer than 10 approved players exist, all are eligible.
 - The final race board displays live completion progress and finish order. Finalists must type the complete passage to record a finish; partial submissions do not finish the race.
 - Short relay prompts stay on one line and are distributed in consecutive legs across each balanced team; only the runner holding the baton can type. Live typing progress updates each runner's track. Late approvals are queued until the relay finishes to preserve a fair start.
