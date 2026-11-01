@@ -28,6 +28,7 @@ const RELAY_BONUS_WORDS="Stay focused, type carefully, and help your squad finis
 const PLAYER_AVATARS=["⚔️","🛡️","🗡️","🏹","🥷","🧙","🧛","🧟","🦸‍♂️","🦹‍♀️","🧝‍♂️","👾","👽","🤖","💀","☠️","👻","🔥","⚡","💥","💣","🧨","🎯","🏆","🎮","🕹️","🚀","🛸","🪄","🔮","🪓","🪖"];
 const ARENA_WORLD={w:1800,h:1800};
 const ARENA_VIEW_RADIUS=230;
+const ARENA_SNAPSHOT_INTERVAL_MS=125;
 const ARENA_BOT_COUNT=20;
 const ARENA_EMOJIS=["🦊","🐼","🐸","🐯","🐨","🐙","🦄","🐲","🐵","🐻","🐧","🦉","🐺","🐹","🦁","🐰","🐝","🦋","🐢","🐬","🦖","🐳","🦝","🐱","🐶","🐮","🐤","🦈","🦩","🦔","🦜","🐴","🐊","🦦"];
 const ARENA_NAMES=["PixelPilot","NovaType","KeyNinja","MintFox","RapidByte","CloudDash","EchoKeys","LunaTap","WordWizard","TinyComet","NeonOtter","QuickQuill","MellowPanda","TurboTurtle","DashKit","SyntaxCat","MoonMouse","ByteBard","VelvetBee","CometKid","RogueKoala","FrostByte","KiteRunner","JellyType"];
@@ -49,12 +50,36 @@ function serializeRelay(game){
  return game?.relay?Object.values(game.relay).map(({preciseStartedAt,...team})=>({...team,legs:team.legs.map(({preciseStartedAt,...leg})=>({...leg}))})):null;
 }
 function arenaRankings(arena){
- return arena.entities.map(({id,name,emoji,score,isBot})=>({id,name,emoji,score,isBot})).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)).slice(0,5);
+ if(arena.rankings)return arena.rankings;
+ arena.rankings=arena.entities.map(({id,name,emoji,score,isBot})=>({id,name,emoji,score,isBot})).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)).slice(0,5);
+ return arena.rankings;
 }
-function serializeArena(arena,playerId=null,rankings=null){
+function buildArenaSpatialIndex(arena){
+ const cells=new Map(),entitiesById=new Map();
+ for(const entity of arena.entities){
+  entitiesById.set(entity.id,entity);
+  if(!entity.connected)continue;
+  const key=`${Math.floor(entity.x/ARENA_VIEW_RADIUS)}:${Math.floor(entity.y/ARENA_VIEW_RADIUS)}`;
+  const cell=cells.get(key);if(cell)cell.push(entity);else cells.set(key,[entity]);
+ }
+ return {cells,entitiesById};
+}
+function nearbyArenaEntities(arena,entity,index=arena.spatialIndex){
+ if(!index)return arena.entities;
+ const cellX=Math.floor(entity.x/ARENA_VIEW_RADIUS),cellY=Math.floor(entity.y/ARENA_VIEW_RADIUS),nearby=[];
+ for(let x=cellX-2;x<=cellX+2;x++)for(let y=cellY-2;y<=cellY+2;y++)nearby.push(...(index.cells.get(`${x}:${y}`)||[]));
+ return nearby;
+}
+function serializeArena(arena,playerId=null,rankings=null,spatialIndex=null){
  if(!arena)return null;
- const own=playerId?arena.entities.find(entity=>entity.id===playerId):null;
- const entities=own?arena.entities.filter(entity=>entity.id===playerId||entity.connected&&((entity.x-own.x)**2+(entity.y-own.y)**2)<=ARENA_VIEW_RADIUS**2):[];
+ const own=playerId?(spatialIndex?.entitiesById.get(playerId)||arena.entities.find(entity=>entity.id===playerId)):null;
+ let entities=[];
+ if(own){
+  if(spatialIndex){
+   const radiusSquared=ARENA_VIEW_RADIUS**2;
+   for(const entity of nearbyArenaEntities(arena,own,spatialIndex))if(entity.id===playerId||(entity.x-own.x)**2+(entity.y-own.y)**2<=radiusSquared)entities.push(entity);
+  }else entities=arena.entities.filter(entity=>entity.id===playerId||entity.connected&&((entity.x-own.x)**2+(entity.y-own.y)**2)<=ARENA_VIEW_RADIUS**2);
+ }
  return {world:arena.world,entities:entities.map(({id,name,emoji,word,x,y,score,isBot,connected,flashUntil})=>({id,name,emoji,word,x,y,score,isBot,connected,flashUntil})),rankings:rankings||arenaRankings(arena),serverNow:Date.now()};
 }
 function emitRoom(room){
@@ -148,6 +173,7 @@ function addArenaPlayer(room,player){
  const arena=room.game?.arena;if(!arena||arena.entities.some(entity=>entity.id===player.id))return;
  const now=performance.now(),angle=Math.random()*Math.PI*2,distance=200+Math.random()*450;
  arena.entities.push({id:player.id,name:player.gameName,emoji:player.avatar,word:nextArenaWord(""),x:ARENA_WORLD.w/2+Math.cos(angle)*distance,y:ARENA_WORLD.h/2+Math.sin(angle)*distance,angle:Math.random()*Math.PI*2,speed:34,score:0,isBot:false,connected:true,turnAt:now+1200,nextBotHit:Infinity});
+ arena.rankings=null;
  player.arenaInput="";
  player.scores["3"]=0;
  player.stats["3"]={hits:0,streak:0,bestStreak:0,errors:0,chars:0,accuracy:100,wpm:0,submitted:false};
@@ -159,9 +185,9 @@ function emitArenaState(room){
   io.to(room.code).emit("player:scores-update",[...arena.pendingScoreUpdates.values()]);
   arena.pendingScoreUpdates.clear();
  }
- const rankings=arenaRankings(arena);
- for(const player of approvedPlayers(room))if(player.connected)io.to(player.id).emit("arena:state",serializeArena(arena,player.id,rankings));
- if(room.hostId)io.to(room.hostId).emit("arena:state",serializeArena(arena,null,rankings));
+ const rankings=arenaRankings(arena),spatialIndex=buildArenaSpatialIndex(arena);arena.spatialIndex=spatialIndex;
+ for(const player of approvedPlayers(room))if(player.connected)io.to(player.id).emit("arena:state",serializeArena(arena,player.id,rankings,spatialIndex));
+ if(room.hostId)io.to(room.hostId).emit("arena:state",serializeArena(arena,null,rankings,spatialIndex));
 }
 function emitArenaScore(room,player){
  const updates=room.game?.arena?.pendingScoreUpdates;
@@ -178,9 +204,9 @@ function updateArena(room){
   if(entity.x<50||entity.x>ARENA_WORLD.w-50)entity.angle=Math.PI-entity.angle;
   if(entity.y<50||entity.y>ARENA_WORLD.h-50)entity.angle=-entity.angle;
   entity.x=clamp(entity.x,50,ARENA_WORLD.w-50);entity.y=clamp(entity.y,50,ARENA_WORLD.h-50);
-  if(entity.isBot&&now>=entity.nextBotHit){entity.score++;entity.word=nextArenaWord(entity.word);entity.nextBotHit=now+3500+Math.random()*6500;entity.flashUntil=Date.now()+260;}
+  if(entity.isBot&&now>=entity.nextBotHit){entity.score++;arena.rankings=null;entity.word=nextArenaWord(entity.word);entity.nextBotHit=now+3500+Math.random()*6500;entity.flashUntil=Date.now()+260;}
  }
- if(now-arena.lastBroadcastAt>=100){arena.lastBroadcastAt=now;emitArenaState(room);}
+ if(now-arena.lastBroadcastAt>=ARENA_SNAPSHOT_INTERVAL_MS){arena.lastBroadcastAt=now;emitArenaState(room);}
 }
 function arenaTargetVisible(player,target){
  const dx=target.x-player.x,dy=target.y-player.y;
@@ -204,7 +230,7 @@ function handleArenaKey(socket,room,player,key){
  const stats=player.stats["3"]||{hits:0,streak:0,bestStreak:0,errors:0,chars:0,accuracy:100,wpm:0,submitted:false};
  stats.chars++;
  player.arenaInput=(player.arenaInput||"")+character;
- const visible=arena.entities.filter(entity=>arenaTargetVisible(fighter,entity));
+ const visible=nearbyArenaEntities(arena,fighter).filter(entity=>arenaTargetVisible(fighter,entity));
  const target=visible.find(entity=>entity.word.toLowerCase()===player.arenaInput);
  const prefix=target||visible.some(entity=>entity.word.toLowerCase().startsWith(player.arenaInput));
  const elapsedMinutes=Math.max((Date.now()-game.startsAt)/60000,1/60);
@@ -215,9 +241,8 @@ function handleArenaKey(socket,room,player,key){
   stats.hits++;stats.streak++;stats.bestStreak=Math.max(stats.bestStreak,stats.streak);
   player.arenaInput="";target.word=nextArenaWord(target.word);target.flashUntil=Date.now()+260;
   submitIndividual(room,player,3,(player.scores["3"]||0)+award,stats);
-  const entity=arena.entities.find(candidate=>candidate.id===player.id);if(entity)entity.score=player.scores["3"];
+  const entity=arena.entities.find(candidate=>candidate.id===player.id);if(entity){entity.score=player.scores["3"];arena.rankings=null;}
   const hit={attackerId:player.id,targetId:target.id,targetName:target.name,award,streak:stats.streak};
-  io.to(room.code).emit("arena:hit",hit);
   socket.emit("arena:input-result",{draft:"",stats,feedback:`Clean hit · +${award} points`,hit});
   emitArenaScore(room,player);return;
  }
