@@ -1,0 +1,15 @@
+/* Keep fighter emoji on the platform's emoji font instead of the UI text font. */
+.avatar-choice,
+.avatar-selection b,
+.fighter-avatar,
+.player-avatar,
+.request-avatar,
+.arena-avatar,
+.arena-rank-emoji{
+ font-family:"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif;
+ font-variant-emoji:emoji;
+ line-height:1;
+}
+
+/* Eighteen choices in six columns gives three tidy rows on desktop and mobile. */
+.avatar-grid{grid-template-columns:repeat(6,minmax(0,1fr))}

@@ -1,0 +1,29 @@
+.next-game-section{padding:0 0 72px}
+.next-game-heading{display:flex;align-items:center;justify-content:space-between;margin:0 0 13px;padding:0 2px}
+.next-game-heading>span:last-child{color:#777e90;font:9px 'DM Mono',monospace;letter-spacing:1.5px}
+.aptitude-card{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 250px;align-items:center;min-height:245px;overflow:hidden;padding:clamp(24px,4vw,42px);border:1px solid #49313b;border-radius:10px;background:radial-gradient(ellipse at 87% 48%,#61252970 0,transparent 37%),linear-gradient(120deg,#171923 0%,#11131d 57%,#19151c 100%);box-shadow:0 20px 60px #0004,inset 0 1px #ffffff08}
+.aptitude-card:before{position:absolute;z-index:-1;inset:0;content:'';pointer-events:none;background:radial-gradient(circle at 12% 0%,#ff4b4212,transparent 44%),repeating-linear-gradient(135deg,transparent 0,transparent 34px,#ffffff04 35px,#ffffff04 36px);mask-image:linear-gradient(90deg,#000 0%,#000 70%,transparent 100%)}
+.aptitude-card-copy{position:relative;z-index:1;max-width:690px}
+.aptitude-card-kicker{display:flex;align-items:center;gap:14px;flex-wrap:wrap;color:#9096a8;font:9px 'DM Mono',monospace;letter-spacing:1.4px}
+.coming-soon-badge{display:inline-flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid #73532e;border-radius:999px;background:#241d17;color:#ffd17b;font:9px 'DM Mono',monospace;letter-spacing:1.2px;animation:coming-badge-glow 2.8s ease-in-out infinite}
+.coming-soon-badge i{width:7px;height:7px;border-radius:50%;background:#ffc45b;box-shadow:0 0 0 0 #ffc45b88;animation:coming-dot-pulse 2s ease-out infinite}
+.aptitude-card h2{margin:19px 0 8px;color:#f5f5f8;font:800 clamp(36px,5vw,58px)/.98 'Barlow Condensed',sans-serif;letter-spacing:-.5px;text-transform:uppercase}
+.aptitude-card h2 em{color:#ff6157;font-style:normal;text-shadow:0 0 25px #ff4b4238}
+.aptitude-card-copy>p{max-width:490px;margin:0;color:#a8adbb;font-size:13px;line-height:1.7}
+.aptitude-card-footer{display:flex;align-items:center;gap:11px;margin-top:24px;color:#858b9d;font:9px 'DM Mono',monospace;letter-spacing:1.4px}
+.aptitude-card-footer span:last-child{color:#ffc45b;font-size:16px}
+.aptitude-visual{position:relative;z-index:1;display:grid;place-items:center;width:210px;height:210px;justify-self:center}
+.aptitude-orbit{position:absolute;border:1px solid #ffb95b30;border-radius:50%}
+.aptitude-orbit-outer{inset:9px;border-style:dashed;animation:aptitude-orbit-spin 30s linear infinite}
+.aptitude-orbit-inner{inset:32px;border-color:#ff655633;box-shadow:0 0 30px #ff4b4212,inset 0 0 25px #ff4b420b;animation:aptitude-orbit-spin 22s linear infinite reverse}
+.aptitude-core{display:flex;align-items:center;justify-content:center;gap:9px;width:94px;height:94px;border:1px solid #a75750;border-radius:26px;background:linear-gradient(145deg,#34202a,#161823);box-shadow:0 0 0 8px #ff55440b,0 0 40px #ff4b422b;color:#f4f0eb;font:800 35px 'Barlow Condensed',sans-serif;transform:rotate(-8deg)}
+.aptitude-core i{color:#ffc45b;font:500 22px 'DM Mono',monospace}
+.aptitude-spark{position:absolute;width:6px;height:6px;border-radius:50%;background:#ffc45b;box-shadow:0 0 13px #ffc45b}
+.aptitude-spark-one{top:29px;right:47px}.aptitude-spark-two{bottom:36px;left:41px;width:4px;height:4px;background:#ff6557;box-shadow:0 0 12px #ff6557}
+.aptitude-card-sheen{position:absolute;z-index:0;top:-35%;bottom:-35%;left:-35%;width:19%;pointer-events:none;background:linear-gradient(90deg,transparent,#ffffff09,transparent);transform:skewX(-18deg);animation:aptitude-sheen 9s ease-in-out infinite}
+@keyframes coming-badge-glow{0%,100%{border-color:#73532e;box-shadow:0 0 0 #ffc45b00}50%{border-color:#b2874c;box-shadow:0 0 18px #ffc45b20}}
+@keyframes coming-dot-pulse{0%{box-shadow:0 0 0 0 #ffc45b88}70%,100%{box-shadow:0 0 0 7px #ffc45b00}}
+@keyframes aptitude-orbit-spin{to{transform:rotate(360deg)}}
+@keyframes aptitude-sheen{0%,12%{left:-35%;opacity:0}22%{opacity:1}52%,100%{left:125%;opacity:0}}
+@media(max-width:700px){.next-game-section{padding-bottom:50px}.aptitude-card{grid-template-columns:1fr;min-height:225px;padding:24px 22px}.aptitude-card-copy{max-width:100%}.aptitude-card h2{max-width:310px;font-size:clamp(38px,10vw,49px)}.aptitude-card-copy>p{max-width:300px;font-size:12px}.aptitude-visual{position:absolute;right:-79px;top:50%;width:210px;height:210px;opacity:.24;transform:translateY(-50%)}.aptitude-card:before{background:linear-gradient(90deg,#11131df7 0%,#11131dcc 70%,#11131d80 100%),radial-gradient(circle at 12% 0%,#ff4b4218,transparent 44%)}}
+@media(prefers-reduced-motion:reduce){.coming-soon-badge,.coming-soon-badge i,.aptitude-orbit-outer,.aptitude-orbit-inner,.aptitude-card-sheen{animation:none}.aptitude-card-sheen{display:none}}

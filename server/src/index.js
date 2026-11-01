@@ -25,7 +25,7 @@ const PASSAGES={
  code:`#include <stdio.h>\n\nint main(void) {\n    int number;\n    printf("Enter a number: ");\n    scanf("%d", &number);\n\n    if (number % 2 == 0) {\n        printf("Even number\\n");\n    } else {\n        printf("Odd number\\n");\n    }\n    return 0;\n}`
 };
 const RELAY_BONUS_WORDS="Stay focused, type carefully, and help your squad finish strong.";
-const PLAYER_AVATARS=["⚔️","🛡️","🗡️","🏹","🥷","🧙","🧛","🧟","🦸‍♂️","🦹‍♀️","🧝‍♂️","👾","👽","🤖","💀","☠️","👻","🔥","⚡","💥","💣","🧨","🎯","🏆","🎮","🕹️","🚀","🛸","🪄","🔮","🪓","🪖"];
+const PLAYER_AVATARS=["⚔️","🛡️","🏹","🥷","🧙","🧛","👾","👽","🤖","💀","👻","🔥","⚡","🎯","🏆","🎮","🚀","🐉"];
 const ARENA_WORLD={w:1800,h:1800};
 const ARENA_VIEW_RADIUS=230;
 const ARENA_SNAPSHOT_INTERVAL_MS=125;
@@ -39,11 +39,17 @@ const nextArenaWord=previous=>randomFrom(ARENA_WORDS.filter(word=>word!==previou
 const roundKey=r=>String(r);
 function newCode(){let c;do{c=String(randomInt(100000,1000000))}while(rooms.has(c));return c}
 function approvedPlayers(room){return [...room.players.values()].filter(p=>p.approved)}
-function rankPlayers(room){return approvedPlayers(room).sort((a,b)=>b.total-a.total || a.joinedAt-b.joinedAt)}
+function comparePlayers(a,b){
+ const totalDifference=(Number(b.total)||0)-(Number(a.total)||0);if(totalDifference)return totalDifference;
+ for(const round of [4,3,2,1]){const difference=(Number(b.scores?.[String(round)])||0)-(Number(a.scores?.[String(round)])||0);if(difference)return difference;}
+ const aFinish=Number.isFinite(a.finishOrder)?a.finishOrder:Infinity,bFinish=Number.isFinite(b.finishOrder)?b.finishOrder:Infinity;
+ return aFinish-bFinish||String(a.gameName).localeCompare(String(b.gameName));
+}
+function rankPlayers(room){return approvedPlayers(room).sort(comparePlayers)}
 function serialize(room,includeRequests=false,playerId=null){
- const players=[...room.players.values()].filter(p=>includeRequests||p.approved).map(p=>({id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club,approved:p.approved,group:p.group,scores:p.scores,total:p.total,connected:p.connected,stats:p.stats,qualified:p.qualified,finalProgress:p.finalProgress,finishOrder:p.finishOrder}));
+ const players=[...room.players.values()].filter(p=>includeRequests||p.approved).map(p=>({id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,approved:p.approved,group:p.group,scores:p.scores,total:p.total,connected:p.connected,stats:p.stats,qualified:p.qualified,finalProgress:p.finalProgress,finishOrder:p.finishOrder}));
  const state={code:room.code,status:room.status,round:room.round,settings:room.settings,players,groups:room.groups,game:room.game?{active:room.game.active,kind:room.game.kind,round:room.game.round,duration:room.game.duration,startsAt:room.game.startsAt,endsAt:room.game.endsAt,text:room.game.text,targets:room.game.targets,qualifiers:room.game.qualifiers,relay:serializeRelay(room.game),arena:serializeArena(room.game.arena,playerId)}:null,finishers:room.finishers};
- if(includeRequests)state.requests=[...room.players.values()].filter(p=>!p.approved).map(p=>({id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club}));
+ if(includeRequests)state.requests=[...room.players.values()].filter(p=>!p.approved).map(p=>({id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar}));
  return state;
 }
 function serializeRelay(game){
@@ -182,10 +188,20 @@ function emitArenaState(room){
  for(const player of approvedPlayers(room))if(player.connected)io.to(player.id).emit("arena:state",serializeArena(arena,player.id,rankings,spatialIndex));
  if(room.hostId)io.to(room.hostId).emit("arena:state",serializeArena(arena,null,rankings,spatialIndex));
 }
-function emitArenaScore(room,player){
- const updates=room.game?.arena?.pendingScoreUpdates;
- if(updates)updates.set(player.id,{round:3,playerId:player.id,score:player.scores["3"],total:player.total,stats:player.stats["3"]});
+function recalculateArenaTournamentScores(room,finalized=false){
+ const arena=room.game?.arena;if(!arena)return;
+ const fighters=approvedPlayers(room).map(player=>({player,entity:arena.entities.find(entity=>entity.id===player.id)}));
+ const highestScore=Math.max(0,...fighters.map(({entity})=>entity?.score||0));
+ for(const {player,entity} of fighters){
+  const rawScore=entity?.score||0;
+  player.scores["3"]=scaleScoreTo100(rawScore,highestScore);
+  player.stats["3"]={...(player.stats["3"]||{}),combatScore:rawScore,...(finalized?{submitted:true}:{})};
+  if(finalized){player.submittedRounds=player.submittedRounds||new Set();player.submittedRounds.add("3");}
+  player.total=Number(Object.values(player.scores).reduce((sum,score)=>sum+score,0).toFixed(9));
+  arena.pendingScoreUpdates?.set(player.id,{round:3,playerId:player.id,score:player.scores["3"],total:player.total,stats:player.stats["3"]});
+ }
 }
+function emitArenaScore(room){recalculateArenaTournamentScores(room)}
 function updateArena(room){
  const game=room.game,arena=game?.arena;if(!game?.active||!arena)return;
  const now=performance.now();if(now<arena.preciseStartsAt)return;
@@ -210,7 +226,7 @@ function handleArenaKey(socket,room,player,key){
  const fighter=arena.entities.find(entity=>entity.id===player.id&&entity.connected);if(!fighter)return;
  const respond=(feedback,hit=null)=>socket.emit("arena:input-result",{draft:player.arenaInput||"",stats:player.stats["3"],feedback,hit});
  if(key==="Backspace"){
-  player.arenaInput=(player.arenaInput||"").slice(0,-1);respond("Backspace");return;
+  player.arenaInput="";respond("Draft cleared. Find a visible rival word.");return;
  }
  if(key===" "||key==="Enter"){
   player.arenaInput="";
@@ -219,7 +235,7 @@ function handleArenaKey(socket,room,player,key){
   respond("Attempt cleared. Find a visible rival word.");return;
  }
  const character=String(key||"").toLowerCase();if(!/^[a-z]$/.test(character))return;
- if((player.arenaInput||"").length>=ARENA_MAX_WORD_LENGTH)player.arenaInput="";
+ if((player.arenaInput||"").length>=ARENA_MAX_WORD_LENGTH){respond("Word limit reached. Press Backspace to clear the whole draft.");return;}
  const stats=player.stats["3"]||{hits:0,streak:0,bestStreak:0,errors:0,chars:0,correctChars:0,accuracy:100,wpm:0,submitted:false};
  stats.chars++;
  player.arenaInput=(player.arenaInput||"")+character;
@@ -236,15 +252,14 @@ function handleArenaKey(socket,room,player,key){
   const award=10+Math.min(stats.streak+1,10)*2;
   stats.hits++;stats.streak++;stats.bestStreak=Math.max(stats.bestStreak,stats.streak);
   player.arenaInput="";target.word=nextArenaWord(target.word);target.flashUntil=Date.now()+260;
-  submitIndividual(room,player,3,(player.scores["3"]||0)+award,stats);
-  const entity=arena.entities.find(candidate=>candidate.id===player.id);if(entity){entity.score=player.scores["3"];arena.rankings=null;}
+  player.stats["3"]=stats;
+  const entity=arena.entities.find(candidate=>candidate.id===player.id);if(entity){entity.score=(entity.score||0)+award;arena.rankings=null;}
   const hit={attackerId:player.id,targetId:target.id,targetName:target.name,award,streak:stats.streak};
   socket.emit("arena:input-result",{draft:"",stats,feedback:`Clean hit · +${award} points`,hit});
-  emitArenaScore(room,player);return;
+  emitArenaScore(room);return;
  }
- if(!prefix&&player.arenaInput.length>=ARENA_MAX_WORD_LENGTH)player.arenaInput="";
  player.stats["3"]=stats;
- respond(prefix?"Matching a nearby rival…":player.arenaInput?"No matching word yet. Backspace to correct or press Space to clear.":"Miss! Find another visible rival word.");
+ respond(prefix?"Matching a nearby rival…":player.arenaInput?"No matching word yet. Backspace or Space clears the whole draft.":"Miss! Find another visible rival word.");
 }
 function computeStats(text,target,elapsedSeconds){
  const typed=String(text??"").slice(0,Math.max(target.length,1));
@@ -258,20 +273,23 @@ function computeStats(text,target,elapsedSeconds){
  const score=Math.round(clamp(wpm,0,200)*(0.7+0.3*accuracy/100));
  return {wpm,rawWpm,accuracy,correctChars,typedChars:typed.length,errors,score};
 }
+function scaleScoreTo100(score,best){return best>0?Math.round(score*10000/best)/100:0}
 function submitIndividual(room,p,round,score,stats){
  const key=roundKey(round);
- const roundScore=round===4?Math.round(score/2):round===1?Number(score.toFixed(9)):Math.round(score);
+ const roundScore=round===1?Number(score.toFixed(9)):Math.round(score);
  p.scores[key]=Math.max(0,roundScore);
  p.stats[key]=stats||p.stats[key]||null;
  p.total=Number(Object.values(p.scores).reduce((a,b)=>a+b,0).toFixed(9));
 }
 function scoreTeamRelay(room){
- const teams=Object.values(room.game?.relay||{}).filter(team=>team.finishedAt!==null).sort((a,b)=>a.elapsedMs-b.elapsedMs||a.groupId-b.groupId);
+ const work=team=>team.legs.reduce((sum,leg)=>sum+leg.text.length,0);
+ const pace=team=>work(team)/Math.max(1,team.elapsedMs);
+ const teams=Object.values(room.game?.relay||{}).filter(team=>team.finishedAt!==null).sort((a,b)=>pace(b)-pace(a)||a.groupId-b.groupId);
  if(!teams.length)return;
- const fastestTime=teams[0].elapsedMs;
+ const fastestPace=pace(teams[0]);
  teams.forEach((team,index)=>{
-  team.place=index>0&&team.elapsedMs===teams[index-1].elapsedMs?teams[index-1].place:index+1;
-  team.score=Math.max(1,Number((100*fastestTime/team.elapsedMs).toFixed(9)));
+  team.place=index>0&&Math.abs(pace(team)-pace(teams[index-1]))<1e-12?teams[index-1].place:index+1;
+  team.score=Math.max(1,Number((100*pace(team)/fastestPace).toFixed(9)));
   for(const leg of team.legs){
    const player=room.players.get(leg.playerId);
    if(!player)continue;
@@ -287,8 +305,18 @@ function normalizeCodeRushScores(room){
  const highestScore=Math.max(0,...players.map(player=>player.stats["2"].score||0));
  for(const player of players){
   const performanceScore=player.stats["2"].score||0;
-  player.scores["2"]=highestScore?Math.round(performanceScore*100/highestScore):0;
+  player.scores["2"]=scaleScoreTo100(performanceScore,highestScore);
   player.stats["2"]={...player.stats["2"],performanceScore,submitted:true};
+  player.total=Number(Object.values(player.scores).reduce((sum,score)=>sum+score,0).toFixed(9));
+ }
+}
+function normalizeFinalDuelScores(room){
+ const players=approvedPlayers(room).filter(player=>player.qualified&&player.stats?.["4"]);
+ const highestScore=Math.max(0,...players.map(player=>player.stats["4"].score||0));
+ for(const player of players){
+  const performanceScore=player.stats["4"].score||0;
+  player.scores["4"]=scaleScoreTo100(performanceScore,highestScore);
+  player.stats["4"]={...player.stats["4"],performanceScore,submitted:true};
   player.total=Number(Object.values(player.scores).reduce((sum,score)=>sum+score,0).toFixed(9));
  }
 }
@@ -311,19 +339,7 @@ function completeTeamRelayLeg(room,player,team,leg,now,preciseNow){
  emitRoom(room);
  if(Object.values(room.game.relay).every(relay=>relay.finishedAt!==null))endGame(room);
 }
-function finalizeArenaScores(room){
- const arena=room.game?.arena;
- if(!arena)return;
- const fighters=approvedPlayers(room).map(player=>({player,entity:arena.entities.find(entity=>entity.id===player.id)}));
- const highestScore=Math.max(0,...fighters.map(({entity})=>entity?.score||0));
- for(const {player,entity} of fighters){
-  const rawScore=entity?.score||0;
-  player.scores["3"]=highestScore?Math.round(rawScore*100/highestScore):0;
-  player.stats["3"]={...(player.stats["3"]||{}),combatScore:rawScore,submitted:true};
-  player.submittedRounds.add("3");
-  player.total=Number(Object.values(player.scores).reduce((sum,score)=>sum+score,0).toFixed(9));
- }
-}
+function finalizeArenaScores(room){recalculateArenaTournamentScores(room,true)}
 function endGame(room){
  if(!room.game?.active)return;
  if(room.game.kind==="team"&&Object.values(room.game.relay||{}).some(team=>team.finishedAt===null))return;
@@ -354,6 +370,7 @@ function endGame(room){
      }
    }
    if(round===2)normalizeCodeRushScores(room);
+   if(round===4)normalizeFinalDuelScores(room);
  }
  room.game.active=false;
 
@@ -420,16 +437,16 @@ io.on("connection",socket=>{
    rooms.delete(room.code);
    ack({ok:true});
  });
- socket.on("player:join",({code,name,gameName,club,avatar}={},ack=()=>{})=>{
+ socket.on("player:join",({code,name,gameName,avatar}={},ack=()=>{})=>{
    const room=getRoom(code);if(!room)return ack({ok:false,error:"Room code not found."});
    if(room.round===4&&room.status==="round-finished")return ack({ok:false,error:"This competition has finished and is no longer accepting players."});
    if(room.players.size>=room.settings.maxPlayers)return ack({ok:false,error:"Room is full."});
    name=String(name||"").trim().slice(0,50);gameName=String(gameName||"").trim().slice(0,30);
-   if(!name||!gameName||!["Cognex","Open Source Club (OSC)"].includes(club)||!PLAYER_AVATARS.includes(avatar))return ack({ok:false,error:"Enter your name, game name, choose an avatar, and select your club."});
+   if(!name||!gameName||!PLAYER_AVATARS.includes(avatar))return ack({ok:false,error:"Enter your name and game name, and choose a fighter avatar."});
    if([...room.players.values()].some(p=>p.gameName.toLowerCase()===gameName.toLowerCase()))return ack({ok:false,error:"That game name is already in use."});
-   const p={id:socket.id,playerToken:randomUUID(),name,gameName,avatar,club,approved:false,group:null,scores:{},total:0,stats:{},connected:true,joinedAt:Date.now(),roundSubmissions:{},qualified:false,finalProgress:0,finishOrder:null};
+   const p={id:socket.id,playerToken:randomUUID(),name,gameName,avatar,approved:false,group:null,scores:{},total:0,stats:{},connected:true,joinedAt:Date.now(),roundSubmissions:{},qualified:false,finalProgress:0,finishOrder:null};
    room.players.set(socket.id,p);socket.join(room.code);ack({ok:true,roomCode:room.code,playerId:p.id,playerToken:p.playerToken});
-   io.to(room.hostId).emit("player:request",{id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar,club:p.club});emitRoom(room);
+   io.to(room.hostId).emit("player:request",{id:p.id,name:p.name,gameName:p.gameName,avatar:p.avatar});emitRoom(room);
  });
  socket.on("player:reconnect",({code,playerToken}={},ack=()=>{})=>{
    const room=getRoom(code);
@@ -539,6 +556,7 @@ io.on("connection",socket=>{
    const score=stats.score;
    submitIndividual(room,p,r,score,stats);
    if(r===2)normalizeCodeRushScores(room);
+   if(r===4)normalizeFinalDuelScores(room);
    if(r===4){
      p.finalProgress=Math.min(100,Math.floor(draft.length/room.game.text.length*100));
      if(draft.length>=room.game.text.length&&!room.finishers.includes(p.id)){room.finishers.push(p.id);p.finishOrder=room.finishers.length;p.finalProgress=100;}
