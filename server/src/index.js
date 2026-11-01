@@ -176,7 +176,7 @@ function addArenaPlayer(room,player){
  arena.rankings=null;
  player.arenaInput="";
  player.scores["3"]=0;
- player.stats["3"]={hits:0,streak:0,bestStreak:0,errors:0,chars:0,accuracy:100,wpm:0,submitted:false};
+ player.stats["3"]={hits:0,streak:0,bestStreak:0,errors:0,chars:0,correctChars:0,accuracy:100,wpm:0,submitted:false};
  player.total=Object.values(player.scores).reduce((sum,score)=>sum+score,0);
 }
 function emitArenaState(room){
@@ -227,14 +227,17 @@ function handleArenaKey(socket,room,player,key){
  }
  const character=String(key||"").toLowerCase();if(!/^[a-z]$/.test(character))return;
  if((player.arenaInput||"").length>=ARENA_MAX_WORD_LENGTH)player.arenaInput="";
- const stats=player.stats["3"]||{hits:0,streak:0,bestStreak:0,errors:0,chars:0,accuracy:100,wpm:0,submitted:false};
+ const stats=player.stats["3"]||{hits:0,streak:0,bestStreak:0,errors:0,chars:0,correctChars:0,accuracy:100,wpm:0,submitted:false};
  stats.chars++;
  player.arenaInput=(player.arenaInput||"")+character;
  const visible=nearbyArenaEntities(arena,fighter).filter(entity=>arenaTargetVisible(fighter,entity));
  const target=visible.find(entity=>entity.word.toLowerCase()===player.arenaInput);
  const prefix=target||visible.some(entity=>entity.word.toLowerCase().startsWith(player.arenaInput));
+ stats.correctChars=stats.correctChars||0;
+ if(prefix)stats.correctChars++;
+ else{stats.errors++;stats.streak=0;}
  const elapsedMinutes=Math.max((Date.now()-game.startsAt)/60000,1/60);
- stats.accuracy=stats.chars?Math.round(Math.max(0,stats.chars-stats.errors)/stats.chars*100):100;
+ stats.accuracy=stats.chars?Math.round(stats.correctChars/stats.chars*100):100;
  stats.wpm=Math.round(stats.chars/5/elapsedMinutes);
  if(target){
   const award=10+Math.min(stats.streak+1,10)*2;
@@ -246,7 +249,7 @@ function handleArenaKey(socket,room,player,key){
   socket.emit("arena:input-result",{draft:"",stats,feedback:`Clean hit · +${award} points`,hit});
   emitArenaScore(room,player);return;
  }
- if(!prefix){stats.errors++;stats.streak=0;stats.accuracy=Math.round(Math.max(0,stats.chars-stats.errors)/stats.chars*100);if(player.arenaInput.length>=ARENA_MAX_WORD_LENGTH)player.arenaInput="";}
+ if(!prefix&&player.arenaInput.length>=ARENA_MAX_WORD_LENGTH)player.arenaInput="";
  player.stats["3"]=stats;
  respond(prefix?"Matching a nearby rival…":player.arenaInput?"No matching word yet. Backspace to correct or press Space to clear.":"Miss! Find another visible rival word.");
 }
@@ -255,8 +258,8 @@ function computeStats(text,target,elapsedSeconds){
  let correctChars=0;
  for(let i=0;i<typed.length;i++)if(typed[i]===target[i])correctChars++;
  const minutes=Math.max(elapsedSeconds,1)/60;
- const rawWpm=Math.round(typed.length/5/minutes);
- const wpm=Math.round(correctChars/5/minutes);
+ const wpm=Math.round(typed.length/5/minutes);
+ const rawWpm=wpm;
  const accuracy=typed.length?Math.round(correctChars/typed.length*100):0;
  const errors=typed.length-correctChars;
  const score=Math.round(clamp(wpm,0,200)*(0.7+0.3*accuracy/100));
@@ -418,7 +421,7 @@ function startGame(room,round){
    if(round===4 && !p.qualified)continue;
    p.finalProgress=round===4?0:p.finalProgress;
    p.finishOrder=null;
-   if(round===3){p.arenaInput="";p.scores["3"]=0;p.stats["3"]={hits:0,streak:0,bestStreak:0,errors:0,chars:0,accuracy:100,wpm:0,submitted:false};p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
+   if(round===3){p.arenaInput="";p.scores["3"]=0;p.stats["3"]={hits:0,streak:0,bestStreak:0,errors:0,chars:0,correctChars:0,accuracy:100,wpm:0,submitted:false};p.total=Object.values(p.scores).reduce((a,b)=>a+b,0);}
  }
  if(round===3){room.game.arena=createArena(room,startsAt);room.game.arenaTimer=setInterval(()=>updateArena(room),50);}
  emitRoom(room);
