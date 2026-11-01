@@ -213,5 +213,5 @@ function Player(){
  {countdownLabel&&<StartCountdown game={game} label={countdownLabel}/>}
  </Shell>
 }
-function App(){return <BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/host" element={<Host/>}/><Route path="/play" element={<Player/>}/><Route path="*" element={<Navigate to="/"/>}/></Routes></BrowserRouter>}
+function App(){return <BrowserRouter future={{v7_startTransition:true,v7_relativeSplatPath:true}}><Routes><Route path="/" element={<Home/>}/><Route path="/host" element={<Host/>}/><Route path="/play" element={<Player/>}/><Route path="*" element={<Navigate to="/"/>}/></Routes></BrowserRouter>}
 createRoot(document.getElementById('root')).render(<App/>);
